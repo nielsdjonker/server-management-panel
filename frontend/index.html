@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VoidServer Panel — SMPV2</title>
+  <link rel="icon" type="image/svg+xml" href="/static/logo-blackhole.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/css/style.css?v=22" />
+</head>
+<body>
+  <div id="app">
+    <!-- Login screen -->
+    <div id="login-screen" class="login-screen">
+      <div class="login-card">
+        <div class="login-brand">
+          <div class="brand-mark">
+            <img class="logo-img logo-lg" src="/static/logo-blackhole.svg" alt="Black hole logo" />
+          </div>
+          <div>
+            <h1>VoidServer</h1>
+            <p class="muted">Server management panel</p>
+          </div>
+        </div>
+        <form id="login-form" class="login-form">
+          <label class="field">
+            <span>Username</span>
+            <input type="text" id="login-username" name="username" autocomplete="username" value="admin" required />
+          </label>
+          <label class="field">
+            <span>Password</span>
+            <input type="password" id="login-password" name="password" autocomplete="current-password" placeholder="Enter password" required />
+          </label>
+          <div id="login-error" class="form-error" style="display:none"></div>
+          <button type="submit" class="btn btn-primary btn-block" id="login-btn">Sign in</button>
+          <p class="login-note muted">Default login: <code>admin</code> / <code>admin</code>. You’ll be asked to change it.</p>
+        </form>
+      </div>
+      <div class="login-foot muted">Runs locally on this machine. Manage Docker, VMs, files, and app deployments from one place.</div>
+    </div>
+
+    <!-- Main shell -->
+    <div id="shell" class="shell" style="display:none">
+      <aside class="sidebar" id="sidebar">
+        <div class="sidebar-brand">
+          <div class="brand-mark small">
+            <img class="logo-img" src="/static/logo-blackhole.svg" alt="Black hole logo" />
+          </div>
+          <div class="sidebar-brand-text">
+            <span class="brand-name">VoidServer</span>
+            <span class="brand-sub">control panel</span>
+          </div>
+        </div>
+
+        <nav class="nav" id="main-nav">
+          <button class="nav-item active" data-page="dashboard">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+            <span>Dashboard</span>
+          </button>
+          <button class="nav-item" data-page="apps">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2l9 4.5v11L12 22l-9-4.5v-11L12 2z"/><path d="M12 22v-11"/><path d="M21 6.5l-9 4.5-9-4.5"/></svg>
+            <span>Apps & Game Servers</span>
+          </button>
+          
+          <button class="nav-item" data-page="docker">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+            <span>Docker</span>
+          </button>
+          <button class="nav-item" data-page="vms">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+            <span>Virtual Machines</span>
+          </button>
+          <button class="nav-item" data-page="files">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            <span>Files</span>
+          </button>
+          <button class="nav-item" data-page="services">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span>Services</span>
+          </button>
+          <button class="nav-item" data-page="firewall">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10z"/></svg>
+            <span>Firewall</span>
+          </button>
+          <button class="nav-item" data-page="terminal">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+            <span>Terminal</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <div class="sidebar-user">
+            <div class="user-avatar" id="user-avatar">A</div>
+            <div class="user-meta">
+              <div class="user-name" id="user-name">admin</div>
+              <div class="user-role muted">Administrator</div>
+            </div>
+          </div>
+          <button class="btn btn-ghost btn-small" id="logout-btn">Log out</button>
+        </div>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <div class="topbar-left">
+            <button class="mobile-menu-btn" id="mobile-menu-btn" aria-label="Open menu">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+            </button>
+            <div>
+              <h2 id="page-title">Dashboard</h2>
+              <p id="page-subtitle" class="muted">Overview of your server</p>
+            </div>
+          </div>
+          <div class="topbar-right">
+            <div class="host-pill" id="host-pill">
+              <span class="dot dot-ok"></span>
+              <span id="host-pill-text">connecting...</span>
+            </div>
+          </div>
+        </header>
+
+        <div class="content">
+          <!-- DASHBOARD -->
+          <section id="page-dashboard" class="page active">
+            <div class="stats-grid">
+              <div class="stat-card">
+                <div class="stat-label">CPU usage</div>
+                <div class="stat-value" id="stat-cpu">-</div>
+                <div class="stat-sub" id="stat-cpu-sub">-</div>
+                <div class="meter"><div class="meter-bar" id="meter-cpu" style="width:0%"></div></div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-label">Memory</div>
+                <div class="stat-value" id="stat-mem">-</div>
+                <div class="stat-sub" id="stat-mem-sub">-</div>
+                <div class="meter"><div class="meter-bar" id="meter-mem" style="width:0%"></div></div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-label">Disk (root)</div>
+                <div class="stat-value" id="stat-disk">-</div>
+                <div class="stat-sub" id="stat-disk-sub">-</div>
+                <div class="meter"><div class="meter-bar" id="meter-disk" style="width:0%"></div></div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-label">Uptime</div>
+                <div class="stat-value" id="stat-uptime">-</div>
+                <div class="stat-sub" id="stat-host">-</div>
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="panel">
+                <div class="panel-header">
+                  <div>
+                    <h3>System info</h3>
+                    <p class="muted">Host details and load</p>
+                  </div>
+                  <button class="btn btn-ghost btn-small" id="refresh-dashboard">Refresh</button>
+                </div>
+                <div class="panel-body">
+                  <table class="kv-table" id="system-info-table">
+                    <tbody></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="panel">
+                <div class="panel-header">
+                  <div>
+                    <h3>Quick actions</h3>
+                    <p class="muted">Common tasks</p>
+                  </div>
+                </div>
+                <div class="panel-body">
+                  <div class="quick-actions">
+                    <button class="quick-action" onclick="navigate('apps'); openCreateAppModal()">
+                      <span class="qa-icon">+</span>
+                      <span class="qa-text"><strong>New website / game server</strong><small>Deploy from a template</small></span>
+                    </button>
+                    <button class="quick-action" onclick="navigate('docker')">
+                      <span class="qa-icon">▣</span>
+                      <span class="qa-text"><strong>Manage containers</strong><small>Start, stop, logs, run images</small></span>
+                    </button>
+                    <button class="quick-action" onclick="navigate('vms')">
+                      <span class="qa-icon">◫</span>
+                      <span class="qa-text"><strong>Manage virtual machines</strong><small>Create and control VMs</small></span>
+                    </button>
+                    <button class="quick-action" onclick="navigate('files')">
+                      <span class="qa-icon">▤</span>
+                      <span class="qa-text"><strong>Browse files</strong><small>Upload, edit, and organize</small></span>
+                    </button>
+                  </div>
+                  <div class="notice notice-info" style="margin-top:14px">
+                    <strong>Setup status:</strong> Docker and libvirt/KVM were installed and the panel service is running. If a feature shows “unavailable”, refresh the page or check <code>sudo systemctl status docker libvirtd server-panel</code>.
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>Top processes</h3>
+                  <p class="muted">Sorted by CPU usage</p>
+                </div>
+              </div>
+              <div class="panel-body table-wrap">
+                <table class="data-table" id="process-table">
+                  <thead><tr><th>PID</th><th>Name</th><th>User</th><th>CPU %</th><th>Mem %</th><th>Status</th><th>Command</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+          <!-- APPS -->
+          <section id="page-apps" class="page">
+            <div class="page-header-row">
+              <div>
+                <p class="muted">Deploy and manage websites and game servers. Each app runs in its own Docker container(s) for easy management.</p>
+              </div>
+              <div class="row-actions">
+                <button class="btn btn-secondary" onclick="openImportComposeModal()">Import compose .yml</button>
+                <button class="btn btn-primary" onclick="openCreateAppModal()">+ New app</button>
+              </div>
+            </div>
+
+            <div class="tabs" id="apps-tabs">
+              <button class="tab active" data-app-tab="all">All</button>
+              <button class="tab" data-app-tab="website">Websites</button>
+              <button class="tab" data-app-tab="game">Game servers</button>
+            </div>
+
+            <div id="apps-grid" class="cards-grid">
+              <div class="empty-state" id="apps-empty">
+                <div class="empty-icon">▣</div>
+                <h3>No apps yet</h3>
+                <p class="muted">Create a website or a game server to get started. It will be containerized automatically.</p>
+                <button class="btn btn-primary" onclick="openCreateAppModal()">Create your first app</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- DOCKER -->
+          <section id="page-docker" class="page">
+            <div class="page-header-row">
+              <div>
+                <p class="muted">Manage Docker containers and images on this server.</p>
+              </div>
+              <div class="row-actions">
+                <button class="btn btn-ghost" onclick="loadDocker()">Refresh</button>
+                <button class="btn btn-secondary" onclick="applyFirewallExisting(this)">Open container ports in firewall</button>
+                <button class="btn btn-secondary" onclick="navigate('apps'); setTimeout(openImportComposeModal, 60)">Import compose .yml</button>
+                <button class="btn btn-primary" onclick="openRunContainerModal()">+ Run container</button>
+              </div>
+            </div>
+            <div id="firewall-status-text" class="muted" style="margin:-6px 0 14px; font-size:12px;"></div>
+
+            <div id="docker-unavailable" class="notice notice-warn" style="display:none">
+              <strong>Docker is not available.</strong> Install Docker and make sure your user has permission to use it. See the setup instructions in the README.
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>Containers</h3>
+                  <p class="muted" id="docker-containers-sub">-</p>
+                </div>
+                <div class="row-actions">
+                  <button class="btn btn-ghost btn-small" onclick="dockerPrune()">Prune unused</button>
+                </div>
+              </div>
+              <div class="panel-body table-wrap">
+                <table class="data-table" id="containers-table">
+                  <thead><tr><th>Name</th><th>Image</th><th>Status</th><th>Ports</th><th>Actions</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>Images</h3>
+                  <p class="muted">Local images</p>
+                </div>
+                <div class="row-actions">
+                  <input type="text" id="pull-image-input" class="input-inline" placeholder="nginx:latest" />
+                  <button class="btn btn-secondary btn-small" onclick="pullImage()">Pull image</button>
+                </div>
+              </div>
+              <div class="panel-body table-wrap">
+                <table class="data-table" id="images-table">
+                  <thead><tr><th>Repository</th><th>Tag</th><th>ID</th><th>Size</th><th>Created</th><th>Actions</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- VMS -->
+          <section id="page-vms" class="page">
+            <div class="page-header-row">
+              <div>
+                <p class="muted">Create and manage virtual machines (KVM/libvirt). Open a VM console directly in the browser via noVNC.</p>
+              </div>
+              <div class="row-actions">
+                <button class="btn btn-ghost" onclick="loadVMs()">Refresh</button>
+                <button class="btn btn-primary" onclick="openCreateVMModal()">+ New VM</button>
+              </div>
+            </div>
+
+            <div id="vm-unavailable" class="notice notice-warn" style="display:none">
+              <strong>VM management (libvirt) is not available.</strong> Install libvirt/qemu/virt-install and ensure the panel user has permissions. See the README for setup commands.
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>Virtual machines</h3>
+                  <p class="muted" id="vms-sub">-</p>
+                </div>
+              </div>
+              <div class="panel-body table-wrap">
+                <table class="data-table" id="vms-table">
+                  <thead><tr><th>Name</th><th>State</th><th>vCPUs</th><th>Memory</th><th>Autostart</th><th>Actions</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>Networks & storage pools</h3>
+                  <p class="muted">Libvirt resources</p>
+                </div>
+              </div>
+              <div class="panel-body">
+                <div class="grid-2">
+                  <div>
+                    <h4 class="subheading">Networks</h4>
+                    <table class="data-table compact" id="vm-networks-table">
+                      <thead><tr><th>Name</th><th>Active</th><th>Autostart</th></tr></thead>
+                      <tbody></tbody>
+                    </table>
+                  </div>
+                  <div>
+                    <h4 class="subheading">Storage pools</h4>
+                    <table class="data-table compact" id="vm-pools-table">
+                      <thead><tr><th>Name</th><th>Active</th><th>Autostart</th></tr></thead>
+                      <tbody></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+          <!-- FILES -->
+          <section id="page-files" class="page">
+            <div class="page-header-row">
+              <div>
+                <p class="muted">Browse and manage files on the server. Roots are configurable.</p>
+              </div>
+              <div class="row-actions">
+                <button class="btn btn-ghost" onclick="loadFiles(currentPath)">Refresh</button>
+                <button class="btn btn-secondary" onclick="openMkdirModal()">New folder</button>
+                <button class="btn btn-primary" onclick="openUploadModal()">Upload file</button>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header files-header">
+                <div class="breadcrumbs" id="breadcrumbs"></div>
+                <div class="row-actions">
+                  <select id="file-root-select" class="input-inline" onchange="jumpToRoot(this.value)"></select>
+                </div>
+              </div>
+              <div class="panel-body table-wrap">
+                <table class="data-table" id="files-table">
+                  <thead><tr><th>Name</th><th>Size</th><th>Modified</th><th>Permissions</th><th>Actions</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- SERVICES -->
+          <section id="page-services" class="page">
+            <div class="page-header-row">
+              <div>
+                <p class="muted">Manage systemd services on this host. Actions may require sudo permissions for the panel user.</p>
+              </div>
+              <div class="row-actions">
+                <button class="btn btn-ghost" onclick="loadServices()">Refresh</button>
+              </div>
+            </div>
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>System services</h3>
+                  <p class="muted" id="services-sub">-</p>
+                </div>
+                <div class="row-actions">
+                  <input type="text" id="service-filter" class="input-inline" placeholder="Filter services..." oninput="filterServices()" />
+                </div>
+              </div>
+              <div class="panel-body table-wrap">
+                <table class="data-table" id="services-table">
+                  <thead><tr><th>Service</th><th>Active</th><th>Sub</th><th>Description</th><th>Actions</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- FIREWALL -->
+          <section id="page-firewall" class="page">
+            <div class="page-header-row">
+              <div>
+                <p class="muted">Host firewall (UFW). Container ports are opened automatically — this screen is for manual control: enable/disable, add/delete rules, open/close ports.</p>
+              </div>
+              <div class="row-actions">
+                <button class="btn btn-ghost" onclick="loadFirewall()">Refresh</button>
+                <button class="btn btn-danger" id="fw-disable-btn" onclick="setFirewallEnabled(false)">Disable firewall</button>
+                <button class="btn btn-primary" id="fw-enable-btn" onclick="setFirewallEnabled(true)">Enable firewall</button>
+              </div>
+            </div>
+
+            <div class="panel" style="margin-bottom:16px;">
+              <div class="panel-body" style="display:flex; gap:16px; align-items:center; justify-content:space-between; flex-wrap:wrap;">
+                <div>
+                  <div style="font-weight:600; margin-bottom:4px;">Firewall status</div>
+                  <div class="muted" id="fw-status-text">Checking...</div>
+                </div>
+                <div class="muted" id="fw-status-meta" style="font-size:12px;"></div>
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="panel">
+                <div class="panel-header"><div><h3>Quick open / close port</h3><p class="muted">For incoming traffic from anywhere</p></div></div>
+                <div class="panel-body">
+                  <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end;">
+                    <label class="field" style="margin:0; flex:1; min-width:130px;"><span>Port</span><input type="number" id="fw-quick-port" placeholder="8080" min="1" max="65535" /></label>
+                    <label class="field" style="margin:0;"><span>Protocol</span>
+                      <select id="fw-quick-proto"><option value="tcp" selected>TCP</option><option value="udp">UDP</option></select>
+                    </label>
+                    <button class="btn btn-primary" onclick="quickPort(true)">Open port</button>
+                    <button class="btn btn-danger" onclick="quickPort(false)">Close port</button>
+                  </div>
+                  <div id="fw-quick-error" class="form-error" style="display:none; margin-top:12px;"></div>
+                  <p class="muted" style="font-size:12px; margin:12px 0 0;">Note: ports of Docker containers (labelled <code>panel-…</code>) are managed automatically and may be re-added when the container starts through the panel.</p>
+                </div>
+              </div>
+
+              <div class="panel">
+                <div class="panel-header"><div><h3>Add rule</h3><p class="muted">Custom UFW rule</p></div></div>
+                <div class="panel-body">
+                  <div class="form-row">
+                    <label class="field"><span>Action</span>
+                      <select id="fw-rule-action"><option value="allow" selected>Allow</option><option value="deny">Deny</option><option value="reject">Reject</option><option value="limit">Limit (rate-limit)</option></select></label>
+                    <label class="field"><span>Direction</span>
+                      <select id="fw-rule-direction"><option value="in" selected>Incoming</option><option value="out">Outgoing</option></select></label>
+                  </div>
+                  <div class="form-row">
+                    <label class="field"><span>Port / target</span><input type="text" id="fw-rule-target" placeholder="8080, 8000:8010, ssh, 53/udp" /></label>
+                    <label class="field"><span>Protocol</span>
+                      <select id="fw-rule-proto"><option value="tcp" selected>TCP</option><option value="udp">UDP</option><option value="any">Any</option></select></label>
+                  </div>
+                  <div class="form-row">
+                    <label class="field"><span>From</span>
+                      <select id="fw-rule-fromsel" onchange="fwFromChanged()">
+                        <option value="any" selected>Anywhere</option>
+                        <option value="lan">Local network (LAN)</option>
+                        <option value="custom">Custom IP / CIDR…</option>
+                      </select></label>
+                    <label class="field" id="fw-rule-fromcustom-wrap" style="display:none;"><span>From IP / CIDR</span><input type="text" id="fw-rule-from" placeholder="192.168.2.26 or 192.168.2.0/24" /></label>
+                    <label class="field" id="fw-rule-comment-wrap"><span>Comment</span><input type="text" id="fw-rule-comment" placeholder="panel-manual" /></label>
+                  </div>
+                  <div id="fw-add-error" class="form-error" style="display:none"></div>
+                  <button class="btn btn-primary" id="fw-add-btn" onclick="submitAddFirewallRule()">Add rule</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div><h3>Firewall rules</h3><p class="muted" id="fw-rules-sub">-</p></div>
+              </div>
+              <div class="panel-body table-wrap">
+                <table class="data-table" id="fw-rules-table">
+                  <thead><tr><th>#</th><th>To</th><th>Action</th><th>From</th><th>Comment</th><th>Actions</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- TERMINAL -->
+          <section id="page-terminal" class="page">
+            <div class="page-header-row">
+              <div>
+                <p class="muted">Web terminal on this server (runs as the panel user). Use it for quick admin tasks.</p>
+              </div>
+              <div class="row-actions">
+                <button class="btn btn-secondary" onclick="openTerminalNewTab()">Open in new tab</button>
+                <button class="btn btn-primary" onclick="reloadTerminal()">Reconnect</button>
+              </div>
+            </div>
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>Terminal</h3>
+                  <p class="muted">Interactive shell session</p>
+                </div>
+              </div>
+              <div class="panel-body" style="padding:0;">
+                <iframe id="terminal-frame" src="about:blank" style="width:100%; height:72vh; border:0; display:block; background:#0b0f14;"></iframe>
+              </div>
+            </div>
+          </section>
+
+        </div>
+      </main>
+    </div>
+
+    <!-- Modal -->
+    <div id="modal-overlay" class="modal-overlay" style="display:none" onclick="closeModal(event)">
+      <div class="modal" onclick="event.stopPropagation()">
+        <div class="modal-header">
+          <h3 id="modal-title">Modal</h3>
+          <button class="modal-close" onclick="hideModal()">&times;</button>
+        </div>
+        <div class="modal-body" id="modal-body"></div>
+        <div class="modal-footer" id="modal-footer"></div>
+      </div>
+    </div>
+
+    <!-- Toasts -->
+    <div id="toast-container" class="toast-container"></div>
+  </div>
+
+  <script src="/static/js/app.js?v=22"></script>
+</body>
+</html>

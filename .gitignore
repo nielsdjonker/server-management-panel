@@ -1,0 +1,12 @@
+# Runtime data (login secrets, deployed apps, uploads) - never commit
+data/
+
+# Python environment + caches
+.venv/
+__pycache__/
+*.py[cod]
+
+# Logs and misc local files
+*.log
+.env
+.DS_Store

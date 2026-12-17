@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>VM Console</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #0b0f14; color: #e6edf5; font-family: system-ui, -apple-system, sans-serif; }
+    #topbar { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 12px; background:#121821; border-bottom:1px solid #233041; }
+    #status { font-size: 12px; color: #93a4b8; }
+    #screen { height: calc(100% - 44px); width: 100%; }
+    .btn { background:#24344a; color:#e6edf5; border:1px solid #34495f; padding:6px 10px; border-radius:6px; font-size:12px; cursor:pointer; }
+    .btn:hover { background:#2b3f59; }
+  </style>
+</head>
+<body>
+  <div id="topbar">
+    <div>
+      <strong id="title">VM Console</strong>
+      <div id="status">Connecting...</div>
+    </div>
+    <div>
+      <button class="btn" id="btn-cad">Ctrl+Alt+Del</button>
+      <button class="btn" id="btn-reconnect">Reconnect</button>
+    </div>
+  </div>
+  <div id="screen"></div>
+
+  <script type="module">
+    // noVNC is vendored locally under /static/vendor/novnc/ so the console
+    // works from any device/network with no CDN dependency.
+    let RFB = null;
+    try {
+      RFB = (await import('/static/vendor/novnc/core/rfb.js')).default;
+    } catch (e) {
+      document.getElementById('status').textContent = 'Could not load the console library from the panel server. Hard-refresh the page (Ctrl+F5), then press Reconnect.';
+    }
+
+    const params = new URLSearchParams(location.search);
+    const name = params.get('name') || '';
+    const token = params.get('token') || '';
+    document.getElementById('title').textContent = name ? `VM Console: ${name}` : 'VM Console';
+    const statusEl = document.getElementById('status');
+    let rfb = null;
+
+    function setStatus(msg) { statusEl.textContent = msg; }
+
+    function connect() {
+      if (!RFB) { setStatus('Console library not loaded (see above).'); return; }
+      if (!name || !token) {
+        setStatus('Missing VM name or token.');
+        return;
+      }
+      if (rfb) {
+        try { rfb.disconnect(); } catch {}
+        rfb = null;
+      }
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+      const url = `${proto}://${location.host}/api/vms/ws/vnc/${encodeURIComponent(name)}?token=${encodeURIComponent(token)}`;
+      setStatus('Connecting to VNC...');
+      try {
+        rfb = new RFB(document.getElementById('screen'), url, { credentials: { password: '' } });
+        rfb.scaleViewport = true;
+        rfb.resizeSession = false;
+        rfb.addEventListener('connect', () => setStatus('Connected'));
+        rfb.addEventListener('disconnect', (e) => setStatus('Disconnected' + (e.detail.clean ? '' : ' (error)')));
+        rfb.addEventListener('securityfailure', (e) => setStatus('Security failure: ' + (e.detail?.reason || 'unknown')));
+      } catch (e) {
+        setStatus('Failed to connect: ' + e.message);
+      }
+    }
+
+    document.getElementById('btn-reconnect').addEventListener('click', connect);
+    document.getElementById('btn-cad').addEventListener('click', () => { if (rfb) rfb.sendCtrlAltDel(); });
+
+    connect();
+  </script>
+</body>
+</html>

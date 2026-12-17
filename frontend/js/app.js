@@ -1,0 +1,2231 @@
+/* VoidServer Panel - frontend app */
+const state = {
+  token: localStorage.getItem('panel_token') || null,
+  user: null,
+  page: 'dashboard',
+  statsTimer: null,
+  apps: [],
+  appsFilter: 'all',
+  containers: [],
+  images: [],
+  vms: [],
+  services: [],
+  currentPath: null,
+};
+
+// ---------- Remember where the user was (survives refresh) ----------
+const UI_STATE_KEY = 'panel.ui.v1';
+const VALID_PAGES = ['dashboard','apps','docker','vms','files','services','firewall','terminal'];
+function loadUiState() {
+  try { return JSON.parse(localStorage.getItem(UI_STATE_KEY) || '{}') || {}; } catch { return {}; }
+}
+function saveUiState(patch) {
+  try {
+    const cur = loadUiState();
+    const next = Object.assign({}, cur, patch || {});
+    if (!patch || !('page' in (patch||{}))) next.page = state.page;
+    if (!patch || !('filesPath' in (patch||{}))) next.filesPath = currentPath || state.currentPath || next.filesPath;
+    if (!patch || !('appsFilter' in (patch||{}))) next.appsFilter = state.appsFilter;
+    next.scrollY = window.scrollY || 0;
+    if (patch && patch.scrollY !== undefined) next.scrollY = patch.scrollY;
+    localStorage.setItem(UI_STATE_KEY, JSON.stringify(next));
+  } catch {}
+}
+let _scrollSaveTimer = null;
+
+// ---------- Utilities ----------
+function $(id) { return document.getElementById(id); }
+function esc(s) {
+  if (s === null || s === undefined) return '';
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+function fmtBytes(bytes) {
+  if (bytes === null || bytes === undefined || isNaN(bytes)) return '-';
+  const units = ['B','KB','MB','GB','TB','PB'];
+  let i = 0, n = Number(bytes);
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  const decimals = n >= 100 || i === 0 ? 0 : n >= 10 ? 1 : 2;
+  return n.toFixed(decimals) + ' ' + units[i];
+}
+function fmtUptime(sec) {
+  sec = Math.max(0, Math.floor(sec || 0));
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor((sec % 86400) / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  if (d > 0) return `${d}d ${h}h ${m}m`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m`;
+}
+function fmtDate(ts) {
+  if (!ts) return '-';
+  const d = new Date(ts * 1000);
+  if (isNaN(d.getTime())) return '-';
+  return d.toLocaleString();
+}
+function shortId(id) { return (id || '').replace('sha256:', '').slice(0, 12); }
+function toast(msg, type = 'info', ms = 3500) {
+  const c = $('toast-container');
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.textContent = msg;
+  c.appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity 200ms'; setTimeout(() => el.remove(), 220); }, ms);
+}
+
+async function api(path, opts = {}) {
+  const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
+  if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
+  const res = await fetch(path, { ...opts, headers });
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  if (!res.ok) {
+    const detail = (data && data.detail) ? data.detail : (typeof data === 'string' ? data : res.statusText);
+    if (res.status === 401) {
+      handleLogout(true);
+    }
+    throw new Error(detail || 'Request failed');
+  }
+  return data;
+}
+
+async function apiForm(path, formData) {
+  const headers = {};
+  if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
+  const res = await fetch(path, { method: 'POST', headers, body: formData });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || 'Request failed');
+  return data;
+}
+
+// ---------- Auth ----------
+async function handleLogin(e) {
+  e.preventDefault();
+  const username = $('login-username').value.trim();
+  const password = $('login-password').value;
+  const err = $('login-error');
+  const btn = $('login-btn');
+  err.style.display = 'none';
+  btn.disabled = true;
+  btn.textContent = 'Signing in...';
+  try {
+    const data = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password })
+    });
+    state.token = data.token;
+    localStorage.setItem('panel_token', data.token);
+    state.user = { username: data.username, needs_password_change: data.needs_password_change };
+    showShell();
+    if (data.needs_password_change) {
+      openChangePasswordModal(true);
+    }
+  } catch (e) {
+    err.textContent = e.message;
+    err.style.display = 'block';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Sign in';
+  }
+}
+
+function handleLogout(silent) {
+  state.token = null;
+  state.user = null;
+  localStorage.removeItem('panel_token');
+  if (state.statsTimer) { clearInterval(state.statsTimer); state.statsTimer = null; }
+  $('shell').style.display = 'none';
+  $('login-screen').style.display = 'flex';
+  if (!silent) toast('Logged out');
+}
+
+async function checkAuth() {
+  if (!state.token) {
+    $('login-screen').style.display = 'flex';
+    return;
+  }
+  try {
+    const me = await api('/api/auth/me');
+    state.user = me;
+    showShell();
+    if (me.needs_password_change) openChangePasswordModal(true);
+  } catch {
+    handleLogout(true);
+  }
+}
+
+function showShell() {
+  $('login-screen').style.display = 'none';
+  $('shell').style.display = 'flex';
+  $('user-name').textContent = state.user?.username || 'admin';
+  $('user-avatar').textContent = (state.user?.username || 'A').slice(0,1).toUpperCase();
+  const saved = loadUiState();
+  if (saved.filesPath) { currentPath = saved.filesPath; state.currentPath = saved.filesPath; }
+  if (saved.appsFilter) {
+    state.appsFilter = saved.appsFilter;
+    document.querySelectorAll('[data-app-tab]').forEach(tb => tb.classList.toggle('active', tb.dataset.appTab === saved.appsFilter));
+  }
+  const targetPage = VALID_PAGES.includes(saved.page) ? saved.page : 'dashboard';
+  navigate(targetPage);
+  startStatsPolling();
+  if (saved.scrollY) {
+    setTimeout(() => { try { window.scrollTo(0, parseInt(saved.scrollY,10) || 0); } catch {} }, 350);
+  }
+}
+
+function openChangePasswordModal(required) {
+  showModal('Change password', `
+    ${required ? '<div class="notice notice-warn" style="margin-bottom:14px">You are using the default password. Please set a new password before continuing.</div>' : ''}
+    <label class="field"><span>Current password</span><input type="password" id="pw-old" autocomplete="current-password" /></label>
+    <label class="field"><span>New password</span><input type="password" id="pw-new" autocomplete="new-password" /></label>
+    <label class="field"><span>Confirm new password</span><input type="password" id="pw-new2" autocomplete="new-password" /></label>
+    <div id="pw-error" class="form-error" style="display:none"></div>
+  `, `
+    ${required ? '' : '<button class="btn btn-ghost" onclick="hideModal()">Cancel</button>'}
+    <button class="btn btn-primary" onclick="submitChangePassword(${required ? 'true' : 'false'})">Update password</button>
+  `);
+}
+
+async function submitChangePassword(required) {
+  const old_password = $('pw-old').value;
+  const new_password = $('pw-new').value;
+  const new2 = $('pw-new2').value;
+  const err = $('pw-error');
+  err.style.display = 'none';
+  if (new_password !== new2) { err.textContent = 'Passwords do not match.'; err.style.display = 'block'; return; }
+  try {
+    await api('/api/auth/change-password', { method: 'POST', body: JSON.stringify({ old_password, new_password }) });
+    toast('Password updated', 'success');
+    state.user.needs_password_change = false;
+    hideModal(true);
+  } catch (e) {
+    err.textContent = e.message;
+    err.style.display = 'block';
+  }
+}
+
+// ---------- Navigation / modal ----------
+const pageMeta = {
+  dashboard: { title: 'Dashboard', sub: 'Overview of your server' },
+  apps: { title: 'Apps & Game Servers', sub: 'Deploy and manage containerized websites and game servers' },
+  docker: { title: 'Docker', sub: 'Containers and images on this host' },
+  vms: { title: 'Virtual Machines', sub: 'KVM/libvirt virtual machines' },
+  files: { title: 'Files', sub: 'Browse and manage server files' },
+  services: { title: 'Services', sub: 'Systemd services on this host' },
+  firewall: { title: 'Firewall', sub: 'UFW host firewall rules and ports' },
+  terminal: { title: 'Terminal', sub: 'Interactive server shell' },
+};
+
+function navigate(page) {
+  if (!VALID_PAGES.includes(page)) page = 'dashboard';
+  saveUiState({ page, scrollY: 0 });
+  state.page = page;
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.page === page));
+  document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + page));
+  const meta = pageMeta[page] || { title: page, sub: '' };
+  $('page-title').textContent = meta.title;
+  $('page-subtitle').textContent = meta.sub;
+  const sb = $('sidebar'); if (sb) sb.classList.remove('open');
+  // load page
+  if (page === 'dashboard') loadDashboard();
+  if (page === 'apps') loadApps();
+  if (page === 'docker') loadDocker();
+  if (page === 'vms') loadVMs();
+  if (page === 'files') initFiles();
+  if (page === 'services') loadServices();
+  if (page === 'firewall') loadFirewall();
+  if (page === 'terminal') loadTerminal();
+}
+
+function showModal(title, bodyHtml, footerHtml, wide=false) {
+  $('modal-title').textContent = title;
+  $('modal-body').innerHTML = bodyHtml;
+  $('modal-footer').innerHTML = footerHtml || '';
+  const modal = document.querySelector('.modal');
+  modal.classList.toggle('modal-wide', !!wide);
+  $('modal-overlay').style.display = 'flex';
+}
+function hideModal(force) {
+  // prevent closing required password modal by outside click
+  if (!force && state.user && state.user.needs_password_change && $('modal-title').textContent === 'Change password') return;
+  $('modal-overlay').style.display = 'none';
+}
+function closeModal(e) {
+  if (e.target === $('modal-overlay')) hideModal(false);
+}
+
+// ---------- Dashboard ----------
+async function loadDashboard() {
+  try {
+    const s = await api('/api/system/stats');
+    renderStats(s);
+    renderSystemInfo(s);
+    $('host-pill-text').textContent = s.hostname || 'server';
+    document.querySelector('#host-pill .dot').className = 'dot dot-ok';
+  } catch (e) {
+    $('host-pill-text').textContent = 'connection error';
+    document.querySelector('#host-pill .dot').className = 'dot dot-bad';
+    // don't spam toast on polling
+    console.error(e);
+  }
+  try {
+    const p = await api('/api/system/processes?limit=20');
+    renderProcesses(p.processes || []);
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+function renderStats(s) {
+  const cpu = s.cpu?.percent ?? 0;
+  $('stat-cpu').textContent = cpu.toFixed(1) + '%';
+  $('stat-cpu-sub').textContent = `${s.cpu?.cores || '-'} cores / ${s.cpu?.threads || '-'} threads` + (s.cpu?.temp ? ` · ${s.cpu.temp.c}°C` : '');
+  setMeter('meter-cpu', cpu);
+
+  const memPct = s.memory?.percent ?? 0;
+  $('stat-mem').textContent = memPct.toFixed(1) + '%';
+  $('stat-mem-sub').textContent = `${fmtBytes(s.memory?.used)} / ${fmtBytes(s.memory?.total)}`;
+  setMeter('meter-mem', memPct);
+
+  const diskPct = s.disk_root?.percent ?? 0;
+  $('stat-disk').textContent = diskPct.toFixed(1) + '%';
+  $('stat-disk-sub').textContent = `${fmtBytes(s.disk_root?.used)} / ${fmtBytes(s.disk_root?.total)}`;
+  setMeter('meter-disk', diskPct);
+
+  $('stat-uptime').textContent = fmtUptime(s.uptime_seconds);
+  $('stat-host').textContent = s.hostname || '-';
+}
+
+function setMeter(id, pct) {
+  const el = $(id);
+  el.style.width = Math.min(100, Math.max(0, pct)) + '%';
+  el.classList.toggle('warn', pct >= 75 && pct < 90);
+  el.classList.toggle('danger', pct >= 90);
+}
+
+function renderSystemInfo(s) {
+  const rows = [
+    ['Hostname', s.hostname],
+    ['OS', s.os],
+    ['Kernel', s.kernel],
+    ['Architecture', s.arch],
+    ['CPU', `${s.cpu?.cores || '-'} cores (${s.cpu?.threads || '-'} threads)` + (s.cpu?.freq_mhz ? ` @ ${s.cpu.freq_mhz} MHz` : '')],
+    ['CPU temperature', s.cpu?.temp ? `${s.cpu.temp.c}°C (${s.cpu.temp.name})` : 'Unavailable'],
+    ['Load average', s.load ? `${s.load['1'].toFixed(2)} / ${s.load['5'].toFixed(2)} / ${s.load['15'].toFixed(2)}` : '-'],
+    ['Memory', `${fmtBytes(s.memory?.used)} / ${fmtBytes(s.memory?.total)} (${s.memory?.percent ?? '-'}%)`],
+    ['Swap', `${fmtBytes(s.swap?.used)} / ${fmtBytes(s.swap?.total)} (${s.swap?.percent ?? '-'}%)`],
+    ['Root disk', `${fmtBytes(s.disk_root?.used)} / ${fmtBytes(s.disk_root?.total)} (${s.disk_root?.percent ?? '-'}%)`],
+    ['Network RX / TX', `${fmtBytes(s.network?.bytes_recv)} / ${fmtBytes(s.network?.bytes_sent)}`],
+    ['Boot time', s.boot_time ? new Date(s.boot_time).toLocaleString() : '-'],
+  ];
+  const tbody = $('system-info-table').querySelector('tbody');
+  tbody.innerHTML = rows.map(([k,v]) => `<tr><td>${esc(k)}</td><td>${esc(v ?? '-')}</td></tr>`).join('');
+}
+
+function renderProcesses(procs) {
+  const tbody = $('process-table').querySelector('tbody');
+  if (!procs.length) { tbody.innerHTML = `<tr><td colspan="7" class="table-empty">No process data</td></tr>`; return; }
+  tbody.innerHTML = procs.map(p => `
+    <tr>
+      <td class="mono">${esc(p.pid)}</td>
+      <td>${esc(p.name)}</td>
+      <td>${esc(p.user || '-')}</td>
+      <td>${Number(p.cpu).toFixed(1)}</td>
+      <td>${Number(p.memory).toFixed(1)}</td>
+      <td>${esc(p.status || '-')}</td>
+      <td class="mono" style="max-width:420px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap" title="${esc(p.cmd || '')}">${esc(p.cmd || '')}</td>
+    </tr>
+  `).join('');
+}
+
+function startStatsPolling() {
+  if (state.statsTimer) clearInterval(state.statsTimer);
+  state.statsTimer = setInterval(() => {
+    if (state.page === 'dashboard') loadDashboard();
+  }, 5000);
+}
+
+// ---------- Apps / Websites / Game servers ----------
+let templatesCache = [];
+
+async function loadApps() {
+  try {
+    const data = await api('/api/apps');
+    state.apps = data.apps || [];
+    renderApps();
+  } catch (e) {
+    toast('Failed to load apps: ' + e.message, 'error');
+  }
+}
+
+function renderApps() {
+  const grid = $('apps-grid');
+  const filter = state.appsFilter;
+  const items = state.apps.filter(a => filter === 'all' ? true : a.kind === filter);
+  if (!items.length) {
+    grid.innerHTML = `
+      <div class="empty-state" id="apps-empty">
+        <div class="empty-icon">▣</div>
+        <h3>${filter === 'all' ? 'No apps yet' : `No ${filter === 'game' ? 'game servers' : 'websites'} yet`}</h3>
+        <p class="muted">Create a ${filter === 'game' ? 'game server' : filter === 'website' ? 'website' : 'website or a game server'} to get started. It will be containerized automatically.</p>
+        <button class="btn btn-primary" onclick="openCreateAppModal()">Create app</button>
+      </div>`;
+    return;
+  }
+  grid.innerHTML = items.map(app => appCard(app)).join('');
+}
+
+function appStatusBadge(status) {
+  const map = {
+    running: ['badge-green', 'Running'],
+    stopped: ['badge-gray', 'Stopped'],
+    partial: ['badge-yellow', 'Partial'],
+    unknown: ['badge-gray', 'Unknown'],
+    'no-compose': ['badge-red', 'No compose'],
+  };
+  const [cls, label] = map[status] || ['badge-gray', status || 'Unknown'];
+  return `<span class="badge ${cls}"><span class="status-dot ${esc(status)}"></span>${label}</span>`;
+}
+
+function appCard(app) {
+  const icon = (app.name || 'A').slice(0,1).toUpperCase();
+  const kindLabel = app.kind === 'game' ? 'Game server' : 'Website';
+  const isWeb = app.kind !== 'game';
+  const url = isWeb ? `http://${location.hostname}:${app.port}/` : null;
+  return `
+    <div class="app-card">
+      <div class="app-card-top">
+        <div class="app-card-title">
+          <div class="app-icon ${app.kind === 'game' ? 'game' : ''}">${esc(icon)}</div>
+          <div>
+            <h4>${esc(app.name)}</h4>
+            <div class="app-meta">${esc(kindLabel)} · ${esc(app.template || 'custom')}</div>
+          </div>
+        </div>
+        ${appStatusBadge(app.status)}
+      </div>
+      <div class="app-card-desc">${esc(app.description || 'No description')}</div>
+      <div class="app-card-info">
+        <span>Port: <span class="mono">${esc(app.port || '-')}</span></span>
+        ${url ? `<span><a href="${esc(url)}" target="_blank" rel="noopener" style="color:#9fc2ff">Open site ↗</a></span>` : ''}
+      </div>
+      <div class="app-card-actions">
+        <button class="btn btn-small btn-secondary" onclick="appAction('${esc(app.name)}','up')">Start</button>
+        <button class="btn btn-small btn-ghost" onclick="appAction('${esc(app.name)}','restart')">Restart</button>
+        <button class="btn btn-small btn-ghost" onclick="appAction('${esc(app.name)}','down')">Stop</button>
+        <button class="btn btn-small btn-ghost" onclick="openAppDetails('${esc(app.name)}')">Manage</button>
+      </div>
+    </div>
+  `;
+}
+
+async function appAction(name, action) {
+  try {
+    toast(`${action} ${name}...`);
+    const res = await api(`/api/apps/${encodeURIComponent(name)}/action`, { method: 'POST', body: JSON.stringify({ action }) });
+    if (action === 'logs') {
+      showLogsModal(name, res.logs || '');
+      return;
+    }
+    toast(`App ${name}: ${action} OK`, 'success');
+    loadApps();
+  } catch (e) {
+    toast(`Action failed: ${e.message}`, 'error');
+  }
+}
+
+async function openAppDetails(name) {
+  try {
+    const app = await api(`/api/apps/${encodeURIComponent(name)}`);
+    const composeEsc = esc(app.compose || '');
+    showModal(`Manage: ${app.name}`, `
+      <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:16px;">
+        <span class="badge ${app.kind === 'game' ? 'badge-blue' : 'badge-green'}">${app.kind === 'game' ? 'Game server' : 'Website'}</span>
+        ${appStatusBadge(app.status)}
+        <span class="badge badge-gray">Port ${esc(app.port)}</span>
+      </div>
+      <div class="field">
+        <span>App directory</span>
+        <input type="text" value="${esc(app.dir)}" readonly />
+      </div>
+      <div class="field">
+        <span>docker-compose.yml</span>
+        <textarea id="compose-editor" class="code-editor" style="min-height:280px">${composeEsc}</textarea>
+        <div class="field-hint">Edit the compose file to change ports, environment variables, volumes, or image settings. Restart the app after saving.</div>
+      </div>
+      <div class="field">
+        <span>Files</span>
+        <div style="max-height:180px; overflow:auto; border:1px solid var(--border); border-radius:8px; background:#0a0f15;">
+          <table class="data-table compact">
+            <tbody>
+              ${(app.files || []).map(f => `<tr><td class="mono">${esc(f.path)}</td><td style="width:100px; color:var(--text-muted)">${fmtBytes(f.size)}</td></tr>`).join('') || '<tr><td class="table-empty">No files</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+        <div class="field-hint">You can also browse and edit these files in the Files page at <code>${esc(app.dir)}</code>.</div>
+      </div>
+    `, `
+      <button class="btn btn-danger" onclick="deleteApp('${esc(name)}')">Delete</button>
+      <div style="flex:1"></div>
+      <button class="btn btn-ghost" onclick="openFilesAt(decodeURIComponent('${encArg(app.dir)}'))">Open in Files</button>
+      <button class="btn btn-ghost" onclick="showAppLogs('${esc(name)}')">Logs</button>
+      <button class="btn btn-secondary" onclick="saveCompose('${esc(name)}')">Save compose</button>
+      <button class="btn btn-primary" onclick="saveAndRestartApp('${esc(name)}')">Save & restart</button>
+    `, true);
+  } catch (e) {
+    toast('Failed to load app: ' + e.message, 'error');
+  }
+}
+
+async function saveCompose(name) {
+  const content = $('compose-editor').value;
+  try {
+    await api(`/api/apps/${encodeURIComponent(name)}/compose`, { method: 'PUT', body: JSON.stringify({ content }) });
+    toast('Compose file saved', 'success');
+  } catch (e) {
+    toast('Save failed: ' + e.message, 'error');
+  }
+}
+
+async function saveAndRestartApp(name) {
+  await saveCompose(name);
+  await appAction(name, 'up');
+  hideModal(true);
+}
+
+async function showAppLogs(name) {
+  try {
+    const data = await api(`/api/apps/${encodeURIComponent(name)}/logs?tail=300`);
+    showLogsModal(name, data.logs || '(no logs)');
+  } catch (e) {
+    toast('Failed to load logs: ' + e.message, 'error');
+  }
+}
+
+function showLogsModal(name, logs) {
+  showModal(`Logs: ${name}`, `
+    <div class="log-view" id="logs-view">${esc(logs || '(no logs)')}</div>
+  `, `
+    <button class="btn btn-ghost" onclick="hideModal()">Close</button>
+    <button class="btn btn-secondary" onclick="showAppLogs('${esc(name)}')">Refresh</button>
+  `, true);
+}
+
+async function deleteApp(name) {
+  if (!confirm(`Delete app "${name}"? This will stop its containers and remove its files.`)) return;
+  try {
+    await api(`/api/apps/${encodeURIComponent(name)}/action`, { method: 'POST', body: JSON.stringify({ action: 'delete' }) });
+    toast('App deleted', 'success');
+    hideModal(true);
+    loadApps();
+  } catch (e) {
+    toast('Delete failed: ' + e.message, 'error');
+  }
+}
+
+async function openCreateAppModal() {
+  try {
+    if (!templatesCache.length) {
+      const data = await api('/api/apps/templates');
+      templatesCache = data.templates || [];
+    }
+  } catch (e) {
+    toast('Failed to load templates: ' + e.message, 'error');
+    return;
+  }
+  const web = templatesCache.filter(t => t.kind === 'website');
+  const game = templatesCache.filter(t => t.kind === 'game');
+  const renderTpl = (t) => `
+    <div class="template-option" data-template="${esc(t.id)}" data-kind="${esc(t.kind)}" onclick="selectTemplate(this)">
+      <span class="t-name">${esc(t.name)}</span>
+      <span class="t-desc">${esc(t.description)}</span>
+      <span class="t-kind">${esc(t.kind)}</span>
+    </div>`;
+
+  showModal('Create new app', `
+    <div class="field">
+      <span>Type</span>
+      <div class="tabs" style="margin-bottom:0">
+        <button type="button" class="tab active" id="create-kind-website" onclick="setCreateKind('website')">Website</button>
+        <button type="button" class="tab" id="create-kind-game" onclick="setCreateKind('game')">Game server</button>
+      </div>
+    </div>
+    <div id="template-section-website">
+      <div class="field"><span>Website template</span></div>
+      <div class="template-grid" id="templates-website">${web.map(renderTpl).join('')}</div>
+    </div>
+    <div id="template-section-game" style="display:none">
+      <div class="field"><span>Game server template</span></div>
+      <div class="template-grid" id="templates-game">${game.map(renderTpl).join('')}</div>
+    </div>
+    <div class="form-row">
+      <label class="field"><span>App name</span><input type="text" id="new-app-name" placeholder="my-website" /></label>
+      <label class="field"><span>Host port</span><input type="number" id="new-app-port" placeholder="8081" /></label>
+    </div>
+    <label class="field"><span>Description (optional)</span><input type="text" id="new-app-desc" placeholder="What is this app for?" /></label>
+    <div id="create-extra-fields"></div>
+    <div id="create-app-error" class="form-error" style="display:none"></div>
+  `, `
+    <button class="btn btn-ghost" onclick="hideModal()">Cancel</button>
+    <button class="btn btn-primary" id="create-app-btn" onclick="submitCreateApp()">Create app</button>
+  `, true);
+
+  // default select first website
+  const first = document.querySelector('#templates-website .template-option');
+  if (first) selectTemplate(first);
+}
+
+function setCreateKind(kind) {
+  $('create-kind-website').classList.toggle('active', kind === 'website');
+  $('create-kind-game').classList.toggle('active', kind === 'game');
+  $('template-section-website').style.display = kind === 'website' ? 'block' : 'none';
+  $('template-section-game').style.display = kind === 'game' ? 'block' : 'none';
+  // select first of kind
+  const first = document.querySelector(`#template-section-${kind} .template-option`);
+  if (first) selectTemplate(first);
+}
+
+let selectedTemplate = null;
+function selectTemplate(el) {
+  document.querySelectorAll('.template-option').forEach(o => o.classList.remove('selected'));
+  el.classList.add('selected');
+  selectedTemplate = { id: el.dataset.template, kind: el.dataset.kind };
+  renderCreateExtraFields();
+}
+
+function renderCreateExtraFields() {
+  const box = $('create-extra-fields');
+  if (!selectedTemplate) { box.innerHTML = ''; return; }
+  const id = selectedTemplate.id;
+  let html = '';
+  if (id === 'minecraft') {
+    html = `
+      <div class="form-row">
+        <label class="field"><span>Memory</span><input type="text" id="new-app-memory" value="2G" /><div class="field-hint">Example: 2G, 4G</div></label>
+        <div class="field"><span>Note</span><div class="notice notice-info">Minecraft EULA will be accepted automatically in the template. Port maps to 25565.</div></div>
+      </div>`;
+  } else if (id === 'valheim') {
+    html = `
+      <label class="field"><span>Server password</span><input type="text" id="new-app-server-pass" placeholder="min 5 characters" />
+      <div class="field-hint">Valheim requires a password (min 5 chars). Leave blank to auto-generate.</div></label>`;
+  } else if (id === 'cs2') {
+    html = `
+      <label class="field"><span>Steam GSLT (optional)</span><input type="text" id="new-app-gslt" placeholder="Game Server Login Token" />
+      <div class="field-hint">Optional but recommended for public listing. CS2 images are large and first start can take a while.</div></label>`;
+  } else if (id === 'steamcmd-generic') {
+    html = `
+      <label class="field"><span>Steam App ID</span><input type="text" id="new-app-steamid" placeholder="e.g. 896660" />
+      <div class="field-hint">You will likely need to edit docker-compose.yml after creation to set the correct command/ports for your game.</div></label>`;
+  } else if (id === 'samba-fileserver') {
+    html = `
+      <div class="form-row">
+        <label class="field"><span>Share name</span><input type="text" id="new-app-share" value="share" /></label>
+        <label class="field"><span>SMB port (host)</span><input type="number" id="new-app-port" placeholder="445" /></label>
+      </div>
+      <div class="form-row">
+        <label class="field"><span>Username</span><input type="text" id="new-app-smb-user" value="void" /></label>
+        <label class="field"><span>Password</span><input type="text" id="new-app-smb-pass" value="changeme" /></label>
+      </div>
+      <div class="notice notice-warn">SMB uses port 445 by default. If something else is using it, choose another port (you'll connect using that port). Change the default password.</div>`;
+  }
+  box.innerHTML = html;
+}
+
+async function submitCreateApp() {
+  const name = $('new-app-name').value.trim();
+  const portVal = $('new-app-port').value;
+  const description = $('new-app-desc').value.trim();
+  const err = $('create-app-error');
+  err.style.display = 'none';
+  if (!name) { err.textContent = 'App name is required.'; err.style.display = 'block'; return; }
+  if (!selectedTemplate) { err.textContent = 'Select a template.'; err.style.display = 'block'; return; }
+  const body = {
+    name,
+    kind: selectedTemplate.kind,
+    template: selectedTemplate.id,
+    description,
+  };
+  if (portVal) body.port = parseInt(portVal, 10);
+  const mem = $('new-app-memory'); if (mem) body.memory = mem.value.trim();
+  const sp = $('new-app-server-pass'); if (sp) body.server_pass = sp.value.trim();
+  const gslt = $('new-app-gslt'); if (gslt) body.gslt = gslt.value.trim();
+  const steamid = $('new-app-steamid'); if (steamid) body.steam_appid = steamid.value.trim();
+  const share = $('new-app-share'); if (share) body.share_name = share.value.trim();
+  const smbUser = $('new-app-smb-user'); if (smbUser) body.smb_user = smbUser.value.trim();
+  const smbPass = $('new-app-smb-pass'); if (smbPass) body.smb_pass = smbPass.value.trim();
+
+  const btn = $('create-app-btn');
+  btn.disabled = true; btn.textContent = 'Creating...';
+  try {
+    await api('/api/apps', { method: 'POST', body: JSON.stringify(body) });
+    toast('App created', 'success');
+    hideModal(true);
+    loadApps();
+  } catch (e) {
+    err.textContent = e.message;
+    err.style.display = 'block';
+  } finally {
+    btn.disabled = false; btn.textContent = 'Create app';
+  }
+}
+
+// ---------- Import Docker Compose ----------
+function openImportComposeModal() {
+  showModal('Import Docker Compose file', `
+    <p class="muted" style="margin-top:0">Paste a <code>docker-compose.yml</code>, upload one from this device, or load one already on the server. It becomes a managed app you can start/stop/edit like any other.</p>
+    <div class="form-row">
+      <label class="field"><span>App name *</span><input type="text" id="import-name" placeholder="my-app" /><div class="field-hint">Lowercase letters, numbers, dashes.</div></label>
+      <label class="field"><span>Description (optional)</span><input type="text" id="import-desc" placeholder="Imported compose stack" /></label>
+    </div>
+    <div class="field">
+      <span>docker-compose.yml / .yaml</span>
+      <textarea id="import-compose" class="code-editor" style="min-height:260px" placeholder="services:&#10;  web:&#10;    image: nginx:latest&#10;    ports:&#10;      - &quot;8080:80&quot;"></textarea>
+    </div>
+    <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-bottom:6px;">
+      <label class="btn btn-secondary" style="cursor:pointer">Upload .yml from this device
+        <input type="file" id="import-file-input" accept=".yml,.yaml,text/yaml,application/yaml" style="display:none" onchange="onComposeFileChosen(this)" />
+      </label>
+      <span class="muted" id="import-file-name" style="font-size:12px;"></span>
+    </div>
+    <div class="form-row">
+      <label class="field"><span>…or load from server path</span><input type="text" id="import-path" placeholder="/home/voidserver/docker-compose.yml" /></label>
+      <div class="field"><span>&nbsp;</span><button type="button" class="btn btn-secondary" onclick="loadComposeFromServer()">Load from server</button></div>
+    </div>
+    <label style="display:flex; gap:10px; align-items:center; margin:4px 0 10px;">
+      <input type="checkbox" id="import-autostart" /> Start it right after importing (docker compose up -d --build)
+    </label>
+    <div id="import-error" class="form-error" style="display:none"></div>
+  `, `
+    <button class="btn btn-ghost" onclick="hideModal(true)">Cancel</button>
+    <button class="btn btn-primary" id="import-submit-btn" onclick="submitImportCompose()">Import &amp; create app</button>
+  `, true);
+}
+
+async function onComposeFileChosen(input) {
+  const file = input && input.files && input.files[0];
+  if (!file) return;
+  try {
+    const text = await file.text();
+    $('import-compose').value = text;
+    const fn = $('import-file-name'); if (fn) fn.textContent = file.name + ' (' + fmtBytes(file.size) + ')';
+    const nameInput = $('import-name');
+    if (nameInput && !nameInput.value.trim()) {
+      nameInput.value = file.name.replace(/\.ya?ml$/i, '').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+    }
+    toast('Compose file loaded: ' + file.name, 'success');
+  } catch (e) {
+    toast('Could not read that file: ' + e.message, 'error');
+  } finally {
+    input.value = '';
+  }
+}
+
+async function loadComposeFromServer() {
+  const path = $('import-path').value.trim();
+  const err = $('import-error');
+  if (err) err.style.display = 'none';
+  if (!path) { toast('Enter a server path first', 'warn'); return; }
+  try {
+    const data = await api('/api/files/read?path=' + encodeURIComponent(path));
+    $('import-compose').value = data.content || '';
+    toast('Loaded ' + (data.path || path), 'success');
+  } catch (e) {
+    if (err) { err.textContent = e.message; err.style.display = 'block'; }
+  }
+}
+
+async function submitImportCompose() {
+  const err = $('import-error');
+  const btn = $('import-submit-btn');
+  if (err) err.style.display = 'none';
+  const name = $('import-name').value.trim();
+  const compose = $('import-compose').value;
+  if (!name) { if (err) { err.textContent = 'App name is required.'; err.style.display = 'block'; } return; }
+  if (!compose.trim()) { if (err) { err.textContent = 'Compose content is empty - paste YAML, upload a file, or load one from the server.'; err.style.display = 'block'; } return; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Importing…'; }
+  try {
+    const res = await api('/api/apps/import', {
+      method: 'POST',
+      body: JSON.stringify({
+        name,
+        compose,
+        description: $('import-desc').value.trim(),
+        autostart: $('import-autostart').checked,
+      }),
+    });
+    toast(res.autostart_error ? ('Imported, but start failed: ' + res.autostart_error) : ('App imported: ' + (res.name || name)), res.autostart_error ? 'warn' : 'success');
+    hideModal(true);
+    navigate('apps');
+    loadApps();
+  } catch (e) {
+    if (err) { err.textContent = e.message; err.style.display = 'block'; }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Import & create app'; }
+  }
+}
+
+
+// ---------- Docker ----------
+async function loadDocker() {
+  try {
+    const info = await api('/api/docker/info');
+    if (!info.available) {
+      $('docker-unavailable').style.display = 'block';
+      renderContainers([]);
+      renderImages([]);
+      $('docker-containers-sub').textContent = 'Docker not available';
+      return;
+    }
+    $('docker-unavailable').style.display = 'none';
+    $('docker-containers-sub').textContent = `${info.containers_running ?? 0} running · ${info.containers ?? 0} total · ${info.images ?? 0} images · ${info.version || ''}`;
+  } catch (e) {
+    $('docker-unavailable').style.display = 'block';
+    $('docker-unavailable').innerHTML = `<strong>Docker error.</strong> ${esc(e.message)}`;
+  }
+  try {
+    const c = await api('/api/docker/containers?all=true');
+    state.containers = c.containers || [];
+    renderContainers(state.containers);
+  } catch (e) {
+    renderContainers([]);
+  }
+  try {
+    const i = await api('/api/docker/images');
+    state.images = i.images || [];
+    renderImages(state.images);
+  } catch (e) {
+    renderImages([]);
+  }
+}
+
+function containerStateBadge(stateStr) {
+  const s = (stateStr || '').toLowerCase();
+  if (s === 'running') return '<span class="badge badge-green">Running</span>';
+  if (s === 'exited') return '<span class="badge badge-gray">Exited</span>';
+  if (s === 'paused') return '<span class="badge badge-yellow">Paused</span>';
+  if (s === 'created') return '<span class="badge badge-blue">Created</span>';
+  if (s === 'restarting') return '<span class="badge badge-yellow">Restarting</span>';
+  return `<span class="badge badge-gray">${esc(stateStr || 'unknown')}</span>`;
+}
+
+function renderContainers(containers) {
+  const tbody = $('containers-table').querySelector('tbody');
+  if (!containers.length) {
+    tbody.innerHTML = '<tr><td colspan="5" class="table-empty">No containers found.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = containers.map(c => `
+    <tr>
+      <td><div style="font-weight:500">${esc(c.name || '-')}</div><div class="mono muted" style="font-size:11px">${esc((c.id||'').slice(0,12))}</div></td>
+      <td class="mono" style="font-size:12px">${esc(c.image || '-')}</td>
+      <td>${containerStateBadge(c.state)}<div class="muted" style="font-size:11px; margin-top:4px">${esc(c.status || '')}</div></td>
+      <td class="mono" style="font-size:11px">${esc(c.ports || '-')}</td>
+      <td class="actions-cell">
+        <button class="btn btn-small btn-secondary" onclick="containerAction('${esc(c.name)}','start')">Start</button>
+        <button class="btn btn-small btn-ghost" onclick="containerAction('${esc(c.name)}','restart')">Restart</button>
+        <button class="btn btn-small btn-ghost" onclick="containerAction('${esc(c.name)}','stop')">Stop</button>
+        <button class="btn btn-small btn-ghost" onclick="showContainerLogs('${esc(c.name)}')">Logs</button>
+        <button class="btn btn-small btn-secondary" onclick="openEditContainer('${esc(c.name)}')">Edit</button>
+        <button class="btn btn-small btn-danger" onclick="containerAction('${esc(c.name)}','remove')">Remove</button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function renderImages(images) {
+  const tbody = $('images-table').querySelector('tbody');
+  if (!images.length) {
+    tbody.innerHTML = '<tr><td colspan="6" class="table-empty">No images found.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = images.map(img => `
+    <tr>
+      <td>${esc(img.repository || '<none>')}</td>
+      <td class="mono">${esc(img.tag || '-')}</td>
+      <td class="mono">${esc(shortId(img.id))}</td>
+      <td>${esc(img.size || '-')}</td>
+      <td class="muted">${esc(img.created || '-')}</td>
+      <td class="actions-cell">
+        <button class="btn btn-small btn-danger" onclick="removeImage('${esc((img.repository && img.repository !== '<none>') ? (img.repository + ':' + img.tag) : img.id)}')">Remove</button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+async function applyFirewallExisting(btn) {
+  const statusEl = $('firewall-status-text');
+  const oldText = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = 'Applying…'; }
+  try {
+    const res = await api('/api/docker/firewall/apply-existing', { method: 'POST' });
+    const opened = (res.opened || []);
+    const lines = opened.map(o => `${o.container}: ${o.port} — ${o.output || (o.ok ? 'allowed' : 'failed')}`);
+    if (statusEl) statusEl.textContent = `Firewall active: ${res.ufw_active ? 'yes' : 'no'} · ${opened.length} container port rule(s) ensured.`;
+    showModal('Firewall — container ports opened', `
+      <p class="muted" style="margin-top:0">UFW: <strong>${res.ufw_active ? 'active' : 'inactive'}</strong>${res.lan ? ` · LAN: ${esc(res.lan)}` : ''}</p>
+      ${lines.length ? lines.map(l => `<div class="mono" style="padding:4px 0;">${esc(l)}</div>`).join('') : '<p class="muted">No published container ports found.</p>'}
+      <pre class="log-view" style="margin-top:12px;">${esc(res.status || '')}</pre>
+    `, `<button class="btn btn-primary" onclick="hideModal(true)">Done</button>`);
+    toast('Firewall rules applied for existing containers', 'success');
+  } catch (e) {
+    toast('Firewall apply failed: ' + e.message, 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = oldText || 'Open container ports in firewall'; }
+  }
+}
+
+async function containerAction(name, action) {
+  if (action === 'remove' && !confirm(`Remove container "${name}"?`)) return;
+  try {
+    await api(`/api/docker/containers/${encodeURIComponent(name)}/action`, { method: 'POST', body: JSON.stringify({ action }) });
+    toast(`Container ${action}: ${name}`, 'success');
+    loadDocker();
+  } catch (e) { toast('Action failed: ' + e.message, 'error'); }
+}
+
+async function showContainerLogs(name) {
+  try {
+    const data = await api(`/api/docker/containers/${encodeURIComponent(name)}/logs?tail=300`);
+    showModal(`Container logs: ${name}`, `<div class="log-view">${esc(data.logs || '(no logs)')}</div>`, `
+      <button class="btn btn-ghost" onclick="hideModal()">Close</button>
+      <button class="btn btn-secondary" onclick="showContainerLogs('${esc(name)}')">Refresh</button>
+    `, true);
+  } catch (e) { toast('Failed to load logs: ' + e.message, 'error'); }
+}
+
+async function pullImage() {
+  const image = $('pull-image-input').value.trim();
+  if (!image) { toast('Enter an image name', 'warn'); return; }
+  try {
+    toast('Pulling image... this may take a while');
+    await api('/api/docker/pull', { method: 'POST', body: JSON.stringify({ image }) });
+    toast('Image pulled: ' + image, 'success');
+    $('pull-image-input').value = '';
+    loadDocker();
+  } catch (e) { toast('Pull failed: ' + e.message, 'error'); }
+}
+
+async function removeImage(image) {
+  if (!confirm(`Remove image "${image}"?`)) return;
+  try {
+    await api(`/api/docker/images/${encodeURIComponent(image)}`, { method: 'DELETE' });
+    toast('Image removed', 'success');
+    loadDocker();
+  } catch (e) { toast('Remove failed: ' + e.message, 'error'); }
+}
+
+async function dockerPrune() {
+  if (!confirm('Prune unused Docker data (stopped containers, dangling images/networks)?')) return;
+  try {
+    const r = await api('/api/docker/prune', { method: 'POST' });
+    toast('Docker prune completed', 'success');
+    loadDocker();
+  } catch (e) { toast('Prune failed: ' + e.message, 'error'); }
+}
+
+function openRunContainerModal() {
+  showModal('Create / run a container', `
+    <div class="notice notice-info" style="margin-bottom:14px">Tip: if the image isn't on the server yet, the panel will pull it first (that can take a few minutes for big images).</div>
+    <label class="field"><span>Preset</span>
+      <select id="run-preset" onchange="applyRunPreset()">
+        <option value="">Custom</option>
+        <option value="nginx">Web server (nginx) on port 8080</option>
+        <option value="hello">Test (hello-world)</option>
+        <option value="ubuntu">Ubuntu shell (sleep)</option>
+      </select>
+    </label>
+    <div class="form-row">
+      <label class="field"><span>Name (optional)</span><input type="text" id="run-name" placeholder="my-container" /><div class="field-hint">Letters, numbers, -, _, . only. Leave empty for auto-name.</div></label>
+      <label class="field"><span>Image *</span><input type="text" id="run-image" placeholder="nginx:latest" /></label>
+    </div>
+    <div class="form-row">
+      <label class="field"><span>Ports (one per line)</span><textarea id="run-ports" rows="2" placeholder="8080:80"></textarea><div class="field-hint">Format host:container per line. Commas also work.</div></label>
+      <label class="field"><span>Restart policy</span>
+        <select id="run-restart">
+          <option value="unless-stopped" selected>unless-stopped</option>
+          <option value="always">always</option>
+          <option value="on-failure">on-failure</option>
+          <option value="no">no</option>
+        </select>
+      </label>
+    </div>
+    <label class="field"><span>Environment variables (one per line)</span><textarea id="run-env" rows="2" placeholder="KEY=value"></textarea></label>
+    <label class="field"><span>Volumes (one per line)</span><textarea id="run-volumes" rows="2" placeholder="/home/voidserver/data:/data"></textarea></label>
+    <label class="field"><span>Command (optional)</span><input type="text" id="run-cmd" placeholder="extra args passed to the container" /></label>
+    <div id="run-error" class="form-error" style="display:none"></div>
+  `, `
+    <button class="btn btn-ghost" onclick="hideModal(true)">Cancel</button>
+    <button class="btn btn-primary" id="run-submit-btn" onclick="submitRunContainer()">Create container</button>
+  `);
+  const pullInput = $('pull-image-input');
+  if (pullInput && pullInput.value.trim()) $('run-image').value = pullInput.value.trim();
+  const nameInput = $('run-name');
+  if (nameInput) setTimeout(() => nameInput.focus(), 50);
+}
+
+function applyRunPreset() {
+  const v = $('run-preset').value;
+  const set = (id, val) => { const el = $(id); if (el) el.value = val; };
+  if (v === 'nginx') { set('run-image','nginx:latest'); set('run-ports','8080:80'); set('run-cmd',''); if (!$('run-name').value.trim()) set('run-name','my-nginx'); }
+  else if (v === 'hello') { set('run-image','hello-world:latest'); set('run-ports',''); set('run-cmd',''); if (!$('run-name').value.trim()) set('run-name','hello-test'); const r=$('run-restart'); if (r) r.value='no'; }
+  else if (v === 'ubuntu') { set('run-image','ubuntu:latest'); set('run-ports',''); set('run-cmd','sleep infinity'); if (!$('run-name').value.trim()) set('run-name','my-ubuntu'); }
+}
+
+function splitListField(id) {
+  const el = $(id);
+  if (!el) return [];
+  return el.value.split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
+}
+
+async function submitRunContainer() {
+  const err = $('run-error');
+  const btn = $('run-submit-btn');
+  const showErr = (m) => { if (err) { err.textContent = m; err.style.display = 'block'; } };
+  if (err) err.style.display = 'none';
+  const ports = splitListField('run-ports');
+  for (const pp of ports) {
+    if (!/^\d{1,5}:\d{1,5}(\/(tcp|udp))?$/.test(pp) && !/^\d{1,5}(\/(tcp|udp))?$/.test(pp)) {
+      showErr(`Invalid port "${pp}". Use host:container, e.g. 8080:80`); return;
+    }
+  }
+  const body = {
+    name: ($('run-name').value.trim() || null),
+    image: $('run-image').value.trim(),
+    ports,
+    env: (() => { const el = $('run-env'); return el ? el.value.split(/\n+/).map(x => x.trim()).filter(Boolean) : []; })(),
+    volumes: splitListField('run-volumes'),
+    restart: $('run-restart').value,
+    cmd: $('run-cmd').value.trim() || null,
+  };
+  if (!body.image) { showErr('Image is required (e.g. nginx:latest).'); return; }
+  if (body.name && !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(body.name)) { showErr('Invalid container name. Use letters, numbers, -, _, . only.'); return; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Creating… (pulling image if needed)'; }
+  try {
+    const res = await api('/api/docker/run', { method: 'POST', body: JSON.stringify(body) });
+    toast('Container created: ' + (res.name || body.image), 'success');
+    hideModal(true);
+    navigate('docker');
+    loadDocker();
+  } catch (e) {
+    showErr(e.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Create container'; }
+  }
+}
+
+
+// ---------- Edit container (config + compose + files) ----------
+function openFilesAt(path) {
+  currentPath = path;
+  state.currentPath = path;
+  saveUiState({ page: 'files', filesPath: path });
+  navigate('files');
+  // initFiles() was triggered by navigate(); make sure we land on the exact folder
+  setTimeout(() => loadFiles(path), 60);
+}
+
+async function openEditContainer(name) {
+  let s = null;
+  try {
+    s = await api('/api/docker/containers/' + encodeURIComponent(name) + '/summary');
+  } catch (e) {
+    toast('Could not load container: ' + e.message, 'error');
+    return;
+  }
+  const isCompose = !!(s.compose && s.compose.project);
+  const mountsHtml = (s.mounts || []).length ? (s.mounts || []).map(m => {
+    const srcPath = m.type === 'bind' ? m.source : '';
+    const btn = (m.type === 'bind' && srcPath)
+      ? `<button class="btn btn-small btn-secondary" onclick="openFilesAt(decodeURIComponent('${encArg(srcPath)}'))">Open in Files</button>`
+      : `<span class="badge badge-gray">${esc(m.type || 'mount')}</span>`;
+    return `<tr><td class="mono" style="font-size:12px">${esc(m.source || m.name || '-')}</td><td class="mono" style="font-size:12px">${esc(m.destination || '-')}</td><td>${esc(m.type || '')}${m.rw === false ? ' (ro)' : ''}</td><td class="actions-cell">${btn}</td></tr>`;
+  }).join('') : '<tr><td colspan="4" class="table-empty">No mounts</td></tr>';
+
+  const escJoin = (arr) => esc((arr || []).join('\n'));
+  let configSection = '';
+  if (isCompose) {
+    configSection = `
+      <div class="notice notice-info" style="margin-bottom:12px">This container is managed by Docker Compose.
+      Edit the compose file below and click <strong>Save &amp; restart</strong>. Files live in:
+      <div class="mono" style="margin-top:6px; word-break:break-all;">${esc(s.compose.working_dir || '')}</div></div>
+      <label class="field"><span>docker-compose.yml</span>
+        <textarea id="edit-compose-content" class="code-editor" style="min-height:260px">Loading…</textarea>
+      </label>
+      <div id="edit-error" class="form-error" style="display:none"></div>`;
+  } else {
+    configSection = `
+      <div class="notice notice-info" style="margin-bottom:12px">Plain container: config changes are applied by recreating it (brief restart).
+      Bind mounts &amp; named volumes keep their data. Network/privileges/devices are preserved.</div>
+      <div class="form-row">
+        <label class="field"><span>Image</span><input type="text" id="edit-image" value="${esc(s.image || '')}" /></label>
+        <label class="field"><span>Restart policy</span>
+          <select id="edit-restart">
+            ${['no','unless-stopped','always','on-failure'].map(r => `<option value="${r}" ${r === (s.restart || 'no') ? 'selected' : ''}>${r}</option>`).join('')}
+          </select>
+        </label>
+      </div>
+      <label class="field"><span>Ports (one per line, host:container)</span><textarea id="edit-ports" rows="2">${escJoin(s.ports)}</textarea></label>
+      <label class="field"><span>Environment (one KEY=value per line)</span><textarea id="edit-env" rows="4">${escJoin(s.env)}</textarea></label>
+      <label class="field"><span>Volumes (one per line, host:container)</span><textarea id="edit-volumes" rows="2">${escJoin(s.volumes)}</textarea></label>
+      <label class="field"><span>Command</span><input type="text" id="edit-cmd" value="${esc(s.cmd || '')}" /></label>
+      <div id="edit-error" class="form-error" style="display:none"></div>`;
+  }
+
+  const footer = isCompose ? `
+      <button class="btn btn-ghost" onclick="hideModal(true)">Close</button>
+      <button class="btn btn-secondary" id="edit-save-btn" onclick="saveEditCompose('${esc(name)}', false)">Save compose</button>
+      <button class="btn btn-primary" id="edit-save-restart-btn" onclick="saveEditCompose('${esc(name)}', true)">Save &amp; restart</button>`
+    : `
+      <button class="btn btn-ghost" onclick="hideModal(true)">Close</button>
+      <button class="btn btn-primary" id="edit-save-btn" onclick="submitEditContainer('${esc(name)}')">Save &amp; recreate</button>`;
+
+  showModal(`Edit container: ${name}`, `
+    <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:14px;">
+      <span class="badge badge-blue">${esc(s.image || 'image')}</span>
+      <span class="badge badge-gray">${esc(s.status || '')}</span>
+      ${isCompose ? '<span class="badge badge-green">Compose</span>' : '<span class="badge badge-yellow">Plain container</span>'}
+    </div>
+    ${configSection}
+    <h4 class="subheading" style="margin-top:18px;">Files &amp; mounts</h4>
+    <div class="table-wrap" style="border:1px solid var(--border-soft); border-radius:8px;">
+      <table class="data-table compact"><thead><tr><th>Host source</th><th>Container path</th><th>Type</th><th></th></tr></thead><tbody>${mountsHtml}</tbody></table>
+    </div>
+    <div class="field-hint" style="margin-top:6px;">Bind mounts open in the Files tab where you can edit/create files directly. Files inside the container without a bind mount are reset when it is recreated.</div>
+  `, footer, true);
+
+  if (isCompose) {
+    try {
+      const comp = await api('/api/docker/containers/' + encodeURIComponent(name) + '/compose');
+      const ta = $('edit-compose-content');
+      if (ta) ta.value = comp.content || '';
+    } catch (e) {
+      const ta = $('edit-compose-content');
+      if (ta) ta.value = 'Could not load compose file: ' + e.message;
+    }
+  }
+}
+
+async function submitEditContainer(name) {
+  const err = $('edit-error');
+  if (err) err.style.display = 'none';
+  const split = (id) => { const el = $(id); return el ? el.value.split(/[\n,]+/).map(x => x.trim()).filter(Boolean) : []; };
+  const splitEnv = (id) => { const el = $(id); return el ? el.value.split(/\n+/).map(x => x.trim()).filter(Boolean) : []; };
+  const body = {
+    image: $('edit-image').value.trim(),
+    restart: $('edit-restart').value,
+    ports: split('edit-ports'),
+    env: splitEnv('edit-env'),
+    volumes: split('edit-volumes'),
+    cmd: $('edit-cmd').value.trim(),
+  };
+  if (!body.image) { if (err) { err.textContent = 'Image is required.'; err.style.display = 'block'; } return; }
+  if (!confirm(`Recreate container "${name}" with the new settings?\n\nIt will restart briefly. Bind mounts and named volumes keep their data.`)) return;
+  const btn = $('edit-save-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Recreating…'; }
+  try {
+    await api('/api/docker/containers/' + encodeURIComponent(name) + '/recreate', { method: 'POST', body: JSON.stringify(body) });
+    toast('Container recreated: ' + name, 'success');
+    hideModal(true);
+    loadDocker();
+  } catch (e) {
+    if (err) { err.textContent = e.message; err.style.display = 'block'; }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Save & recreate'; }
+  }
+}
+
+async function saveEditCompose(name, restart) {
+  const err = $('edit-error');
+  if (err) err.style.display = 'none';
+  const content = $('edit-compose-content').value;
+  try {
+    await api('/api/docker/containers/' + encodeURIComponent(name) + '/compose', { method: 'PUT', body: JSON.stringify({ content }) });
+    if (restart) {
+      toast('Compose saved — restarting…');
+      await api('/api/docker/containers/' + encodeURIComponent(name) + '/compose/restart', { method: 'POST' });
+      toast('Container restarted from compose', 'success');
+    } else {
+      toast('Compose file saved', 'success');
+    }
+    hideModal(true);
+    loadDocker();
+  } catch (e) {
+    if (err) { err.textContent = e.message; err.style.display = 'block'; }
+  }
+}
+
+// ---------- VMs ----------
+async function loadVMs() {
+  try {
+    const info = await api('/api/vms/info');
+    if (!info.available) {
+      $('vm-unavailable').style.display = 'block';
+      renderVMs([]);
+      return;
+    }
+    $('vm-unavailable').style.display = 'none';
+    $('vms-sub').textContent = info.uri ? `Connected to ${info.uri}` : 'Libvirt available';
+  } catch (e) {
+    $('vm-unavailable').style.display = 'block';
+    $('vm-unavailable').innerHTML = `<strong>VM management error.</strong> ${esc(e.message)}`;
+  }
+  try {
+    const data = await api('/api/vms');
+    state.vms = data.vms || [];
+    renderVMs(state.vms);
+  } catch (e) {
+    renderVMs([]);
+  }
+  // networks/pools (best effort)
+  try {
+    const nets = await api('/api/vms/networks');
+    renderSimpleTable('vm-networks-table', (nets.networks||[]).map(n => [n.name, n.active, n.autostart]), 3);
+  } catch { renderSimpleTable('vm-networks-table', [], 3); }
+  try {
+    const pools = await api('/api/vms/pools');
+    renderSimpleTable('vm-pools-table', (pools.pools||[]).map(p => [p.name, p.active, p.autostart]), 3);
+  } catch { renderSimpleTable('vm-pools-table', [], 3); }
+}
+
+function renderSimpleTable(id, rows, cols) {
+  const tbody = $(id).querySelector('tbody');
+  if (!rows.length) { tbody.innerHTML = `<tr><td colspan="${cols}" class="table-empty">None</td></tr>`; return; }
+  tbody.innerHTML = rows.map(r => `<tr>${r.map(c => `<td>${esc(c ?? '-')}</td>`).join('')}</tr>`).join('');
+}
+
+function vmStateBadge(stateStr) {
+  const s = (stateStr || '').toLowerCase();
+  if (s.includes('running')) return '<span class="badge badge-green">Running</span>';
+  if (s.includes('shut')) return '<span class="badge badge-gray">Shut off</span>';
+  if (s.includes('paused')) return '<span class="badge badge-yellow">Paused</span>';
+  if (s.includes('crashed')) return '<span class="badge badge-red">Crashed</span>';
+  return `<span class="badge badge-gray">${esc(stateStr || 'unknown')}</span>`;
+}
+
+function renderVMs(vms) {
+  const tbody = $('vms-table').querySelector('tbody');
+  if (!vms.length) {
+    tbody.innerHTML = '<tr><td colspan="6" class="table-empty">No virtual machines found.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = vms.map(vm => {
+    const name = esc(vm.name);
+    const running = (vm.state || '').toLowerCase().includes('running');
+    return `
+      <tr>
+        <td><div style="font-weight:500">${name}</div><div class="mono muted" style="font-size:11px">${esc(vm.uuid || '')}</div></td>
+        <td>${vmStateBadge(vm.state)}</td>
+        <td>${esc(vm.cpus || '-')}</td>
+        <td>${esc(vm.max_memory || vm.used_memory || '-')}</td>
+        <td>${esc(vm.autostart || '-')}</td>
+        <td class="actions-cell">
+          <button class="btn btn-small btn-secondary" onclick="openEditVM('${name}')">Edit</button>
+          <button class="btn btn-small btn-danger" onclick="deleteVM('${name}')">Delete</button>
+          ${running
+            ? `<button class="btn btn-small btn-secondary" onclick="openVMConsole('${name}')">Console</button>
+               <button class="btn btn-small btn-ghost" onclick="vmAction('${name}','shutdown')">Shutdown</button>
+               <button class="btn btn-small btn-ghost" onclick="vmAction('${name}','reboot')">Reboot</button>
+               <button class="btn btn-small btn-danger" onclick="vmAction('${name}','destroy')">Force off</button>`
+            : `<button class="btn btn-small btn-secondary" onclick="vmAction('${name}','start')">Start</button>
+               <button class="btn btn-small btn-ghost" onclick="vmAction('${name}','autostart')">Autostart</button>`
+          }
+        </td>
+      </tr>`;
+  }).join('');
+}
+
+async function vmAction(name, action) {
+  if (action === 'destroy' && !confirm(`Force power off VM "${name}"?`)) return;
+  try {
+    await api(`/api/vms/${encodeURIComponent(name)}/action`, { method: 'POST', body: JSON.stringify({ action }) });
+    toast(`VM ${name}: ${action}`, 'success');
+    loadVMs();
+  } catch (e) { toast('VM action failed: ' + e.message, 'error'); }
+}
+
+async function deleteVM(name) {
+  const ok = confirm(
+    `Delete VM "${name}" permanently?\n\n` +
+    `This stops the VM (if running), removes the VM definition, and deletes its virtual disk(s) in the libvirt pool.\n\n` +
+    `Kept on purpose: your original ISO/image files in your home folder, and shared staged ISOs in the pool.\n\n` +
+    `This cannot be undone.`
+  );
+  if (!ok) return;
+  try {
+    toast(`Deleting VM ${name}…`);
+    const res = await api('/api/vms/' + encodeURIComponent(name) + '/delete', { method: 'POST' });
+    const removed = res.removed_files || [];
+    const kept = res.kept_files || [];
+    const warns = res.warnings || [];
+    const parts = (res.results || []).map(r => '✓ ' + r);
+    if (removed.length) parts.push('', 'Removed files:', ...removed.map(f => '• ' + f));
+    if (kept.length) parts.push('', 'Kept:', ...kept.map(f => '• ' + f));
+    if (warns.length) parts.push('', 'Warnings:', ...warns.map(w => '⚠ ' + w));
+    if (!removed.length && !kept.length) parts.push('No extra disk files were left behind.');
+    showModal(`VM deleted: ${name}`, `<div class="notice ${warns.length ? 'notice-warn' : 'notice-info'}" style="white-space:pre-wrap; word-break:break-word;">${parts.map(esc).join('\n')}</div>`,
+      `<button class="btn btn-primary" onclick="hideModal(true)">Done</button>`);
+    toast('VM deleted: ' + name, 'success');
+    loadVMs();
+  } catch (e) {
+    toast('Delete failed: ' + e.message, 'error');
+  }
+}
+
+// ---------- VM network dropdown ----------
+async function fetchNetworkData() {
+  let nets = [];
+  let ifaces = { interfaces: [], bridges: [] };
+  try { const d = await api('/api/vms/networks'); nets = d.networks || []; } catch {}
+  try { ifaces = await api('/api/vms/host-interfaces'); } catch {}
+  return { nets, ifaces };
+}
+
+function networkOptionsHtml(selected, nets, ifaces) {
+  const sel = selected || 'nat:default';
+  const opts = [];
+  const opt = (val, label) => `<option value="${esc(val)}" ${val === sel ? 'selected' : ''}>${esc(label)}</option>`;
+  const natNets = [], isoNets = [];
+  (nets || []).forEach(n => {
+    if (!n.name) return;
+    if (n.forward === 'none') isoNets.push(n); else natNets.push(n);
+  });
+  if (!natNets.length && !(nets || []).length) natNets.push({ name: 'default' });
+  if (natNets.length) {
+    opts.push('<optgroup label="NAT (virtual network, private IP)">');
+    natNets.forEach(n => opts.push(opt(`nat:${n.name}`, `NAT — ${n.name}${n.active === 'active' ? ' (active)' : ''}`)));
+    opts.push('</optgroup>');
+  }
+  if (isoNets.length) {
+    opts.push('<optgroup label="Isolated (no internet / no LAN)">');
+    isoNets.forEach(n => opts.push(opt(`isolated:${n.name}`, `Isolated — ${n.name}`)));
+    opts.push('</optgroup>');
+  }
+  const bridges = (ifaces && ifaces.bridges) || [];
+  if (bridges.length) {
+    opts.push('<optgroup label="Bridge (existing bridge device)">');
+    bridges.forEach(b => opts.push(opt(`bridge:${b}`, `Bridge — ${b}`)));
+    opts.push('</optgroup>');
+  }
+  const phys = (ifaces && ifaces.interfaces) || [];
+  if (phys.length) {
+    opts.push('<optgroup label="Bridged via macvtap (VM gets a LAN IP)">');
+    phys.forEach(i => opts.push(opt(`macvtap:${i.name}`, `Macvtap — ${i.name}${i.mac ? ' (' + i.mac + ')' : ''}${i.up ? '' : ' (down)'}`)));
+    opts.push('</optgroup>');
+  }
+  opts.push('<optgroup label="Other">');
+  opts.push(opt('none', 'No network interface'));
+  opts.push('</optgroup>');
+  const html = opts.join('');
+  if (sel && !html.includes(`value="${esc(sel)}"`)) {
+    return `<option value="${esc(sel)}" selected>${esc(sel)}</option>` + html;
+  }
+  return html;
+}
+
+function currentCodedNetwork(summary) {
+  const ifaces = (summary && summary.networks) || [];
+  if (!ifaces.length) return 'none';
+  const f = ifaces[0];
+  if (f.type === 'bridge') return `bridge:${f.bridge || f.network || ''}`;
+  if (f.type === 'hostdev' || f.type === 'direct') return `macvtap:${f.source || ''}`;
+  if (f.type === 'network' && f.network) return `nat:${f.network}`; // refined by caller with forward mode when available
+  return 'nat:default';
+}
+
+async function openEditVM(name) {
+  let s = null;
+  try {
+    s = await api('/api/vms/' + encodeURIComponent(name) + '/summary');
+  } catch (e) {
+    toast('Could not load VM details: ' + e.message, 'error');
+    return;
+  }
+  const running = (s.state || '').includes('running');
+  const netData = await fetchNetworkData();
+  let currentNetCoded = currentCodedNetwork(s);
+  {
+    const f = (s.networks || [])[0];
+    if (f && f.type === 'network' && f.network) {
+      const nn = netData.nets.find(x => x.name === f.network);
+      if (nn && nn.forward === 'none') currentNetCoded = `isolated:${f.network}`;
+    }
+  }
+  const netOptions = networkOptionsHtml(currentNetCoded, netData.nets, netData.ifaces);
+  window._editVmNetInitial = currentNetCoded;
+  const mainDisk = (s.disks || []).find(d => d.device !== 'cdrom') || {};
+  const diskGb = mainDisk.size_bytes ? Math.round(mainDisk.size_bytes / (1024**3) * 10) / 10 : '';
+  const isoCurrent = (s.cdrom && s.cdrom.source) || '';
+  showModal(`Edit VM: ${name}`, `
+    <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:14px;">
+      <span class="badge ${running ? 'badge-green' : 'badge-gray'}">${esc(s.state || '')}</span>
+      <span class="badge badge-blue">${esc((s.graphics && s.graphics.type) || 'no graphics')}${s.graphics && s.graphics.port ? ':' + esc(s.graphics.port) : ''}</span>
+      ${s.autostart ? '<span class="badge badge-green">autostart</span>' : ''}
+    </div>
+    <div class="notice notice-info" style="margin-bottom:14px">CPU/memory changes apply live (and for next boot) where possible. Rename requires the VM to be shut down. Disk can only grow here — grow the partition inside the guest afterwards.</div>
+    <div class="form-row">
+      <label class="field"><span>VM name ${running ? '(shut down to rename)' : ''}</span><input type="text" id="editvm-name" value="${esc(s.name || '')}" ${running ? 'disabled' : ''} /></label>
+      <label class="field"><span>Autostart on boot</span>
+        <select id="editvm-autostart">
+          <option value="true" ${s.autostart ? 'selected' : ''}>Enabled</option>
+          <option value="false" ${!s.autostart ? 'selected' : ''}>Disabled</option>
+        </select>
+      </label>
+    </div>
+    <div class="form-row">
+      <label class="field"><span>Memory (MB)</span><input type="number" id="editvm-mem" value="${esc(s.memory_mb ?? '')}" min="128" /></label>
+      <label class="field"><span>vCPUs</span><input type="number" id="editvm-cpus" value="${esc(s.vcpus ?? '')}" min="1" max="64" /></label>
+    </div>
+    <div class="form-row">
+      <label class="field"><span>Main disk size (GB)</span><input type="number" id="editvm-disk" value="${esc(diskGb)}" min="1" step="1" />
+        <div class="field-hint">Current: ${mainDisk.size_bytes ? fmtBytes(mainDisk.size_bytes) : 'unknown'} (${esc(mainDisk.source || '')}) — grow only</div></label>
+      <label class="field"><span>Network</span>
+        <select id="editvm-net">${netOptions}</select>
+        <div class="field-hint">NAT = private virtual network · Bridge/macvtap = VM sits on your real LAN with its own IP (bypasses host firewall). Changing this replaces the first interface.</div></label>
+    </div>
+    <label class="field"><span>Boot order</span>
+      <select id="editvm-boot">
+        <option value="cdrom,hd,network" ${(s.boot_order || []).join(',') === 'cdrom,hd,network' ? 'selected' : ''}>CD-ROM first (installing)</option>
+        <option value="hd,cdrom,network" ${(s.boot_order || []).join(',') === 'hd,cdrom,network' ? 'selected' : ''}>Hard disk first (installed OS)</option>
+        <option value="hd" ${(s.boot_order || []).join(',') === 'hd' ? 'selected' : ''}>Hard disk only</option>
+        <option value="cdrom,hd" ${(s.boot_order || []).join(',') === 'cdrom,hd' ? 'selected' : ''}>CD-ROM, then hard disk</option>
+      </select>
+      <div class="field-hint">Current: ${esc((s.boot_order || []).join(' → ') || 'unknown')}. Use CD-ROM first while installing, hard disk first once Ubuntu is installed.</div></label>
+    <label class="field"><span>ISO path (CD-ROM)</span><input type="text" id="editvm-iso" value="${esc(isoCurrent)}" />
+      <div class="field-hint">Leave unchanged to keep the current ISO. Clear the field completely to eject/detach. A new path is staged automatically so the hypervisor can read it.</div></label>
+    <div id="editvm-error" class="form-error" style="display:none"></div>
+    <div id="editvm-result" style="display:none"></div>
+  `, `
+    <button class="btn btn-ghost" onclick="hideModal(true)">Close</button>
+    <button class="btn btn-primary" id="editvm-save-btn" onclick="submitEditVM('${esc(name)}', ${running ? 'true' : 'false'}, '${encArg(isoCurrent)}')">Save changes</button>
+  `);
+}
+
+async function submitEditVM(origName, running, isoCurrentEnc) {
+  const err = $('editvm-error');
+  if (err) err.style.display = 'none';
+  const isoCurrent = decodeURIComponent(isoCurrentEnc || '');
+  const isoVal = $('editvm-iso').value.trim();
+  const body = {
+    new_name: $('editvm-name').value.trim(),
+    memory_mb: parseInt($('editvm-mem').value, 10) || null,
+    vcpus: parseInt($('editvm-cpus').value, 10) || null,
+    autostart: $('editvm-autostart').value === 'true',
+    disk_gb: parseInt($('editvm-disk').value, 10) || null,
+    boot_order: ($('editvm-boot').value || '').split(',').map(x => x.trim()).filter(Boolean),
+    // Only send the network when the dropdown was actually changed - an
+    // untouched dropdown must never re-apply (e.g. flip macvtap back to NAT).
+    network: (() => { const v = $('editvm-net') ? $('editvm-net').value : null; return (v && v !== window._editVmNetInitial) ? v : null; })(),
+  };
+  // Only send iso changes: null = keep (handled by backend when key present but null), "" = detach
+  if (isoVal === '') body.iso_path = isoCurrent ? '' : null;
+  else if (isoVal !== isoCurrent) body.iso_path = isoVal;
+  else body.iso_path = null;
+
+  if (!confirm('Apply these changes to VM "' + origName + '"?')) return;
+  const btn = $('editvm-save-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+  try {
+    const res = await api('/api/vms/' + encodeURIComponent(origName) + '/edit', { method: 'POST', body: JSON.stringify(body) });
+    const parts = [];
+    (res.results || []).forEach(r => parts.push('✓ ' + r));
+    (res.warnings || []).forEach(w => parts.push('⚠ ' + w));
+    const box = $('editvm-result');
+    if (box && parts.length) {
+      box.style.display = 'block';
+      box.className = 'notice ' + ((res.warnings || []).length ? 'notice-warn' : 'notice-info');
+      box.innerHTML = parts.map(esc).join('<br>');
+    }
+    toast('VM updated: ' + (res.name || origName), 'success');
+    loadVMs();
+  } catch (e) {
+    if (err) { err.textContent = e.message; err.style.display = 'block'; }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Save changes'; }
+  }
+}
+
+function openVMConsole(name) {
+  // Embed noVNC via an iframe pointing to our VNC page which uses noVNC from CDN.
+  // The VNC websocket is proxied by our backend at /api/vms/ws/vnc/<name>?token=...
+  const token = encodeURIComponent(state.token || '');
+  const url = `/static/vnc.html?name=${encodeURIComponent(name)}&token=${token}`;
+  showModal(`Console: ${name}`, `
+    <div style="background:#0a0f15; border:1px solid var(--border); border-radius:8px; overflow:hidden;">
+      <iframe src="${url}" style="width:100%; height:70vh; border:0; display:block; background:#000;"></iframe>
+    </div>
+    <div class="field-hint" style="margin-top:10px">If the console is blank, make sure the VM is running and has a VNC display (graphics = VNC). For SPICE-only VMs, switch graphics to VNC.</div>
+  `, `
+    <button class="btn btn-ghost" onclick="hideModal()">Close</button>
+    <a class="btn btn-secondary" href="${url}" target="_blank" rel="noopener">Open in new tab</a>
+  `, true);
+}
+
+async function openCreateVMModal() {
+  // fetch os variants (best effort)
+  let variants = [];
+  try { const d = await api('/api/vms/os-variants'); variants = d.variants || []; } catch {}
+  const options = variants.slice(0, 300).map(v => `<option value="${esc(v.id)}">${esc(v.id)} — ${esc(v.name)}</option>`).join('');
+  const netDataCreate = await fetchNetworkData();
+  const netOptionsCreate = networkOptionsHtml('nat:default', netDataCreate.nets, netDataCreate.ifaces);
+  showModal('Create virtual machine', `
+    <label class="field"><span>Source</span>
+      <div class="tabs" style="margin-bottom:0">
+        <button type="button" class="tab active" id="vm-mode-iso-tab" onclick="setVmCreateMode('iso')">Install from ISO</button>
+        <button type="button" class="tab" id="vm-mode-import-tab" onclick="setVmCreateMode('import')">Existing disk image (.qcow2 / .vdi)</button>
+      </div>
+    </label>
+    <div class="notice notice-info" id="vm-mode-iso-note" style="margin-bottom:14px">This uses <code>virt-install</code> and libvirt. You need an ISO image already on the server (upload it via the Files page, e.g. to <code>/home/voidserver/isos</code>). A new blank disk of the chosen size is created.</div>
+    <div class="notice notice-info" id="vm-mode-import-note" style="display:none; margin-bottom:14px">Boots an existing disk image you already have. <code>.qcow2</code> / <code>.raw</code> / <code>.img</code> are copied into the libvirt pool; <code>.vdi</code> / <code>.vmdk</code> are converted to qcow2 first. Upload the image via the Files page (big-file upload popup) if it isn't on the server yet. The image must contain a bootable OS.</div>
+    <div class="form-row">
+      <label class="field"><span>VM name *</span><input type="text" id="vm-name" placeholder="ubuntu-vm" /></label>
+      <label class="field"><span>OS variant</span>
+        <input type="text" id="vm-os" list="os-variant-list" placeholder="ubuntu24.04 / generic" value="generic" />
+        <datalist id="os-variant-list">${options}</datalist>
+      </label>
+    </div>
+    <div class="form-row">
+      <label class="field"><span>Memory (MB)</span><input type="number" id="vm-mem" value="2048" min="256" /></label>
+      <label class="field"><span>vCPUs</span><input type="number" id="vm-cpus" value="2" min="1" /></label>
+    </div>
+    <div class="form-row">
+      <label class="field" id="field-vm-disk"><span>New disk size (GB)</span><input type="number" id="vm-disk" value="20" min="5" /></label>
+      <label class="field"><span>Network</span>
+        <select id="vm-net">${netOptionsCreate}</select>
+        <div class="field-hint">NAT for normal use. Bridged/macvtap puts the VM directly on your LAN with its own IP (bypasses host firewall). Isolated has no outside network.</div></label>
+    </div>
+    <div id="field-vm-iso-wrap">
+      <label class="field"><span>ISO path on server *</span><input type="text" id="vm-iso" placeholder="/home/voidserver/isos/ubuntu.iso" />
+        <div class="field-hint">Full path to an installer ISO on the server.</div></label>
+    </div>
+    <div id="field-vm-image-wrap" style="display:none">
+      <label class="field"><span>Disk image path on server *</span><input type="text" id="vm-image" placeholder="/home/voidserver/isos/my-vm.qcow2 or .vdi" />
+        <div class="field-hint">Existing .qcow2 / .vdi / .vmdk / .img / .raw image with a bootable OS inside. It is staged into the libvirt pool (VDI/VMDK are converted to qcow2); your original file is left untouched. The image's own size is used unless you resize below.</div></label>
+      <label class="field"><span>Resize disk to at least (GB, optional)</span><input type="number" id="vm-resize-gb" min="1" step="1" placeholder="Leave empty to keep image size" />
+        <div class="field-hint">Grow-only: e.g. type 40 to enlarge a 20 GB image to 40 GB before first boot. Shrinking isn't supported. You can also grow it later anytime via Edit VM → Main disk size.</div></label>
+    </div>
+    <div id="vm-create-error" class="form-error" style="display:none"></div>
+  `, `
+    <button class="btn btn-ghost" onclick="hideModal()">Cancel</button>
+    <button class="btn btn-primary" id="vm-create-btn" onclick="submitCreateVM()">Create VM</button>
+  `);
+  setVmCreateMode('iso');
+}
+
+let _vmCreateMode = 'iso';
+function setVmCreateMode(mode) {
+  _vmCreateMode = mode;
+  const isIso = mode === 'iso';
+  const tabIso = $('vm-mode-iso-tab'); if (tabIso) tabIso.classList.toggle('active', isIso);
+  const tabImp = $('vm-mode-import-tab'); if (tabImp) tabImp.classList.toggle('active', !isIso);
+  const nIso = $('vm-mode-iso-note'); if (nIso) nIso.style.display = isIso ? '' : 'none';
+  const nImp = $('vm-mode-import-note'); if (nImp) nImp.style.display = isIso ? 'none' : '';
+  const wIso = $('field-vm-iso-wrap'); if (wIso) wIso.style.display = isIso ? '' : 'none';
+  const wImg = $('field-vm-image-wrap'); if (wImg) wImg.style.display = isIso ? 'none' : '';
+  const fd = $('field-vm-disk'); if (fd) fd.style.display = isIso ? '' : 'none';
+}
+
+async function submitCreateVM() {
+  const err = $('vm-create-error');
+  err.style.display = 'none';
+  const mode = _vmCreateMode || 'iso';
+  const body = {
+    name: $('vm-name').value.trim(),
+    memory_mb: parseInt($('vm-mem').value, 10) || 2048,
+    vcpus: parseInt($('vm-cpus').value, 10) || 2,
+    disk_gb: parseInt($('vm-disk').value, 10) || 20,
+    mode,
+    os_variant: $('vm-os').value.trim() || 'generic',
+    network: $('vm-net').value || 'nat:default',
+    graphics: 'vnc,listen=0.0.0.0',
+  };
+  if (mode === 'import') {
+    body.disk_image_path = $('vm-image').value.trim();
+    body.iso_path = null;
+    const rg = parseInt($('vm-resize-gb').value, 10);
+    body.target_disk_gb = rg > 0 ? rg : null;
+  } else {
+    body.iso_path = $('vm-iso').value.trim();
+    body.disk_image_path = null;
+  }
+  if (!body.name) { err.textContent = 'VM name is required.'; err.style.display = 'block'; return; }
+  if (mode === 'import' && !body.disk_image_path) { err.textContent = 'Disk image path is required (e.g. /home/voidserver/isos/my-vm.qcow2).'; err.style.display = 'block'; return; }
+  if (mode === 'iso' && !body.iso_path) { err.textContent = 'ISO path is required.'; err.style.display = 'block'; return; }
+  const btn = $('vm-create-btn');
+  btn.disabled = true; btn.textContent = mode === 'import' ? 'Importing disk…' : 'Creating...';
+  try {
+    await api('/api/vms/create', { method: 'POST', body: JSON.stringify(body) });
+    toast(mode === 'import' ? 'VM created from disk image' : 'VM creation started', 'success');
+    hideModal(true);
+    loadVMs();
+  } catch (e) {
+    err.textContent = e.message;
+    err.style.display = 'block';
+  } finally {
+    btn.disabled = false; btn.textContent = 'Create VM';
+  }
+}
+
+// ---------- Files ----------
+let currentPath = null;
+const FILE_ROOT_FALLBACKS = ['/home/voidserver', '/home', '/srv', '/mnt', '/tmp', '/'];
+
+
+async function initFiles() {
+  try {
+    let roots = [];
+    try {
+      const data = await api('/api/files/roots');
+      roots = data.roots || [];
+    } catch (e) {
+      // fallback so UI still works
+      roots = FILE_ROOT_FALLBACKS.map(p => ({ path: p, name: p.split('/').pop() || p }));
+    }
+    const sel = $('file-root-select');
+    sel.innerHTML = roots.map(r => `<option value="${esc(r.path)}">${esc(r.path)}</option>`).join('');
+    if (!currentPath) {
+      currentPath = roots.find(r => r.path === '/home/voidserver')?.path || roots[0]?.path || '/home';
+    }
+    // make sure the select contains the path
+    if (![...sel.options].some(o => o.value === currentPath)) {
+      const opt = document.createElement('option');
+      opt.value = currentPath;
+      opt.textContent = currentPath;
+      sel.appendChild(opt);
+    }
+    sel.value = currentPath;
+    const ok = await loadFiles(currentPath);
+    if (!ok) {
+      currentPath = roots.find(r => r.path === '/home/voidserver')?.path || roots[0]?.path || '/home';
+      sel.value = currentPath;
+      await loadFiles(currentPath);
+    }
+  } catch (e) {
+    toast('Failed to load files: ' + e.message, 'error');
+    renderFiles([], null);
+  }
+}
+
+function jumpToRoot(path) {
+  loadFiles(path);
+}
+
+async function loadFiles(path) {
+  if (!path) return;
+  try {
+    const data = await api('/api/files/list?path=' + encodeURIComponent(path));
+    currentPath = data.path;
+    state.currentPath = currentPath;
+    const sel = $('file-root-select');
+    if (sel && ![...sel.options].some(o => o.value === currentPath)) {
+      // keep select usable when navigating outside listed roots
+      const opt = document.createElement('option');
+      opt.value = currentPath;
+      opt.textContent = currentPath;
+      sel.appendChild(opt);
+      sel.value = currentPath;
+    }
+    renderBreadcrumbs(currentPath);
+    renderFiles(data.items || [], data.parent);
+    saveUiState({ filesPath: currentPath, page: 'files' });
+    return true;
+  } catch (e) {
+    toast('Failed to load directory: ' + e.message, 'error');
+    renderBreadcrumbs(path);
+    renderFiles([], null);
+    return false;
+  }
+}
+
+function encArg(s) {
+  return encodeURIComponent(String(s ?? '')).replace(/'/g, '%27');
+}
+
+function renderBreadcrumbs(path) {
+  const parts = path.split('/').filter(Boolean);
+  let acc = '';
+  let html = `<a href="#" onclick="loadFiles('/'); return false;">/</a>`;
+  parts.forEach((part, i) => {
+    acc += '/' + part;
+    const p = encArg(acc);
+    html += `<span class="sep">/</span><a href="#" onclick="loadFiles(decodeURIComponent('${p}')); return false;">${esc(part)}</a>`;
+  });
+  $('breadcrumbs').innerHTML = html;
+}
+
+function renderFiles(items, parent) {
+  const tbody = $('files-table').querySelector('tbody');
+  const rows = [];
+  if (parent) {
+    const p = encArg(parent);
+    rows.push(`
+      <tr>
+        <td><span class="file-name"><span class="file-icon dir">↩</span><a class="file-link" href="#" onclick="loadFiles(decodeURIComponent('${p}')); return false;">..</a></span></td>
+        <td class="muted">-</td><td class="muted">-</td><td class="muted">-</td><td></td>
+      </tr>`);
+  }
+  for (const it of items) {
+    const isDir = it.is_dir;
+    const icon = isDir ? '📁' : '📄';
+    const p = encArg(it.path);
+    const n = encArg(it.name);
+    const nameHtml = isDir
+      ? `<a class="file-link" href="#" onclick="loadFiles(decodeURIComponent('${p}')); return false;">${esc(it.name)}</a>`
+      : `<a class="file-link" href="#" onclick="openFileEditor(decodeURIComponent('${p}')); return false;">${esc(it.name)}</a>`;
+    rows.push(`
+      <tr>
+        <td><span class="file-name"><span class="file-icon ${isDir ? 'dir' : ''}">${icon}</span>${nameHtml}</span></td>
+        <td class="mono">${isDir ? '-' : fmtBytes(it.size)}</td>
+        <td class="muted">${fmtDate(it.mtime)}</td>
+        <td class="mono muted" style="font-size:11px">${esc(it.mode || '')}</td>
+        <td class="actions-cell">
+          <div class="menu-wrap">
+            <button class="menu-btn" onclick="toggleActionMenu(event)" aria-label="Actions" title="Actions">⋮</button>
+            <div class="menu">
+              ${!isDir ? `<button class="menu-item" onclick="closeActionMenus(); downloadFile(decodeURIComponent('${p}'))">Download</button>` : ''}
+              ${!isDir ? `<button class="menu-item" onclick="closeActionMenus(); openFileEditor(decodeURIComponent('${p}'))">Edit</button>` : ''}
+              <button class="menu-item" onclick="closeActionMenus(); zipPath(decodeURIComponent('${p}'), decodeURIComponent('${n}'), ${isDir ? 'true' : 'false'})">Zip</button>
+              ${(!isDir && it.name.toLowerCase().endsWith('.zip')) ? `<button class="menu-item" onclick="closeActionMenus(); unzipPath(decodeURIComponent('${p}'), decodeURIComponent('${n}'))">Unzip</button>` : ''}
+              <button class="menu-item" onclick="closeActionMenus(); renamePath(decodeURIComponent('${p}'), decodeURIComponent('${n}'))">Rename</button>
+              <button class="menu-item" onclick="closeActionMenus(); openMoveModal(decodeURIComponent('${p}'), decodeURIComponent('${n}'))">Move…</button>
+              <div class="menu-sep"></div>
+              <button class="menu-item danger" onclick="closeActionMenus(); deletePath(decodeURIComponent('${p}'))">Delete</button>
+            </div>
+          </div>
+        </td>
+      </tr>`);
+  }
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="5" class="table-empty">Empty directory</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.join('');
+}
+
+async function openFileEditor(path) {
+  try {
+    const data = await api('/api/files/read?path=' + encodeURIComponent(path));
+    const name = path.split('/').pop();
+    const p = encArg(path);
+    showModal(`Edit: ${name}`, `
+      <div class="muted" style="margin-bottom:10px; font-size:12px; word-break:break-all">${esc(path)}</div>
+      ${data.truncated ? '<div class="notice notice-warn" style="margin-bottom:10px">File is large; showing first 1MB only. Saving will overwrite the file with this content.</div>' : ''}
+      <textarea id="file-editor" class="code-editor">${esc(data.content || '')}</textarea>
+    `, `
+      <button class="btn btn-ghost" onclick="hideModal()">Cancel</button>
+      <button class="btn btn-primary" onclick="saveFile(decodeURIComponent('${p}'))">Save file</button>
+    `, true);
+  } catch (e) {
+    toast('Could not open file: ' + e.message, 'error');
+  }
+}
+
+async function saveFile(path) {
+  const content = $('file-editor').value;
+  try {
+    await api('/api/files/write', { method: 'POST', body: JSON.stringify({ path, content }) });
+    toast('File saved', 'success');
+    hideModal(true);
+    loadFiles(currentPath);
+  } catch (e) {
+    toast('Save failed: ' + e.message, 'error');
+  }
+}
+
+function openMkdirModal() {
+  showModal('New folder', `
+    <label class="field"><span>Folder name</span><input type="text" id="mkdir-name" placeholder="new-folder" /></label>
+    <div id="mkdir-error" class="form-error" style="display:none"></div>
+  `, `
+    <button class="btn btn-ghost" onclick="hideModal()">Cancel</button>
+    <button class="btn btn-primary" onclick="submitMkdir()">Create folder</button>
+  `);
+}
+
+async function submitMkdir() {
+  const name = $('mkdir-name').value.trim();
+  const err = $('mkdir-error');
+  if (!name) { err.textContent = 'Name is required.'; err.style.display = 'block'; return; }
+  const path = (currentPath.replace(/\/$/, '')) + '/' + name;
+  try {
+    await api('/api/files/mkdir', { method: 'POST', body: JSON.stringify({ path }) });
+    toast('Folder created', 'success');
+    hideModal(true);
+    loadFiles(currentPath);
+  } catch (e) { err.textContent = e.message; err.style.display = 'block'; }
+}
+
+async function deletePath(path) {
+  if (!confirm(`Delete "${path}"?`)) return;
+  try {
+    await api('/api/files/delete', { method: 'POST', body: JSON.stringify({ path }) });
+    toast('Deleted', 'success');
+    loadFiles(currentPath);
+  } catch (e) { toast('Delete failed: ' + e.message, 'error'); }
+}
+
+async function renamePath(path, oldName) {
+  const newName = prompt('New name:', oldName);
+  if (!newName || newName === oldName) return;
+  const parent = path.substring(0, path.lastIndexOf('/')) || '/';
+  const dst = parent + '/' + newName;
+  try {
+    await api('/api/files/rename', { method: 'POST', body: JSON.stringify({ src: path, dst }) });
+    toast('Renamed', 'success');
+    loadFiles(currentPath);
+  } catch (e) { toast('Rename failed: ' + e.message, 'error'); }
+}
+
+// ---------- Upload popup (chunked, for big files) ----------
+const UPLOAD_CHUNK_SIZE = 2 * 1024 * 1024; // 2 MB chunks
+let _uploadFiles = [];
+let _uploadCancelled = false;
+let _activeXhr = null;
+let _activeUploadId = null;
+
+function openUploadModal() {
+  _uploadFiles = [];
+  _uploadCancelled = false;
+  showModal('Upload files', `
+    <p class="muted" style="margin-top:0">Uploading to: <code id="upload-dest">${esc(currentPath || '/')}</code></p>
+    <div id="upload-dropzone" style="border:2px dashed var(--border); border-radius:12px; padding:28px 18px; text-align:center; cursor:pointer; background:#0d131b;">
+      <div style="font-size:28px; margin-bottom:6px;">⬆</div>
+      <div style="font-weight:600">Drag &amp; drop files here</div>
+      <div class="muted" style="font-size:12px; margin-top:4px">or click to browse — big files are uploaded in chunks with progress</div>
+      <input type="file" id="upload-input" multiple style="display:none" />
+    </div>
+    <div id="upload-list" style="margin-top:14px; display:flex; flex-direction:column; gap:10px;"></div>
+    <div id="upload-overall-wrap" style="display:none; margin-top:16px;">
+      <div style="display:flex; justify-content:space-between; font-size:12px;" class="muted">
+        <span id="upload-overall-label">Overall</span><span id="upload-overall-pct">0%</span>
+      </div>
+      <div class="meter" style="margin-top:6px;"><div class="meter-bar" id="upload-overall-bar" style="width:0%"></div></div>
+    </div>
+    <div id="upload-error" class="form-error" style="display:none"></div>
+  `, `
+    <button class="btn btn-ghost" id="upload-cancel-btn" onclick="cancelUploads()" style="display:none">Cancel upload</button>
+    <div style="flex:1"></div>
+    <button class="btn btn-ghost" onclick="hideModal(true)">Close</button>
+    <button class="btn btn-primary" id="upload-start-btn" onclick="startUploads()" disabled>Start upload</button>
+  `, true);
+
+  const dz = $('upload-dropzone');
+  const input = $('upload-input');
+  dz.addEventListener('click', () => input.click());
+  input.addEventListener('change', () => { addUploadFiles([...input.files]); input.value=''; });
+  ['dragover','dragenter'].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.style.borderColor = '#4f8cff'; }));
+  ['dragleave','drop'].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.style.borderColor = ''; }));
+  dz.addEventListener('drop', e => { if (e.dataTransfer && e.dataTransfer.files.length) addUploadFiles([...e.dataTransfer.files]); });
+  renderUploadList();
+}
+
+function addUploadFiles(files) {
+  for (const f of files) _uploadFiles.push({ file: f, status: 'queued', sent: 0 });
+  renderUploadList();
+  const btn = $('upload-start-btn');
+  if (btn) btn.disabled = !_uploadFiles.some(x => x.status === 'queued');
+}
+
+function renderUploadList() {
+  const list = $('upload-list');
+  if (!list) return;
+  if (!_uploadFiles.length) { list.innerHTML = '<div class="muted" style="text-align:center; padding:10px 0;">No files selected yet.</div>'; return; }
+  list.innerHTML = '';
+  _uploadFiles.forEach((item, idx) => {
+    const row = document.createElement('div');
+    row.style.cssText = 'border:1px solid var(--border-soft); border-radius:10px; padding:12px 14px; background:#0d131b;';
+    const pct = item.file.size ? Math.min(100, Math.round((item.sent / item.file.size) * 100)) : 0;
+    row.innerHTML = `
+      <div style="display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+        <span style="font-weight:600; word-break:break-all;">${esc(item.file.name)}</span>
+        <span class="muted" style="font-size:12px;">${esc(item.status)}${item.status==='done' ? ' ✓' : ''}</span>
+      </div>
+      <div class="muted" style="font-size:12px; margin-top:3px;">${fmtBytes(item.file.size)} &nbsp;·&nbsp; <span id="up-sent-${idx}">${fmtBytes(item.sent)}</span> sent (${pct}%)</div>
+      <div class="meter" style="margin-top:8px;"><div class="meter-bar" id="up-bar-${idx}" style="width:${pct}%"></div></div>`;
+    list.appendChild(row);
+  });
+  updateUploadOverall();
+}
+
+function updateUploadOverall() {
+  const wrap = $('upload-overall-wrap');
+  if (!wrap || !_uploadFiles.length) return;
+  wrap.style.display = 'block';
+  const total = _uploadFiles.reduce((a,x) => a + x.file.size, 0);
+  const sent = _uploadFiles.reduce((a,x) => a + (x.status==='done' ? x.file.size : x.sent), 0);
+  const pct = total ? Math.min(100, Math.round((sent/total)*100)) : 0;
+  const bar = $('upload-overall-bar'); if (bar) bar.style.width = pct + '%';
+  const pctEl = $('upload-overall-pct'); if (pctEl) pctEl.textContent = pct + '%';
+  const lbl = $('upload-overall-label'); if (lbl) lbl.textContent = `${fmtBytes(sent)} of ${fmtBytes(total)}`;
+}
+
+function setUploadProgress(idx, sentBytes) {
+  const item = _uploadFiles[idx];
+  if (!item) return;
+  item.sent = sentBytes;
+  const bar = document.getElementById('up-bar-' + idx);
+  const pct = item.file.size ? Math.min(100, (sentBytes/item.file.size)*100) : 0;
+  if (bar) bar.style.width = pct + '%';
+  const s = document.getElementById('up-sent-' + idx);
+  if (s) s.textContent = fmtBytes(sentBytes);
+  updateUploadOverall();
+}
+
+function uploadChunkXHR(uploadId, index, blob, onProgress) {
+  return new Promise((resolve, reject) => {
+    const fd = new FormData();
+    fd.append('upload_id', uploadId);
+    fd.append('index', String(index));
+    fd.append('chunk', blob);
+    const xhr = new XMLHttpRequest();
+    _activeXhr = xhr;
+    xhr.upload.addEventListener('progress', e => { if (e.lengthComputable) onProgress(e.loaded); });
+    xhr.addEventListener('load', () => {
+      _activeXhr = null;
+      if (xhr.status >= 200 && xhr.status < 300) resolve();
+      else {
+        let msg = 'Chunk upload failed (' + xhr.status + ')';
+        try { const d = JSON.parse(xhr.responseText); if (d.detail) msg = d.detail; } catch {}
+        reject(new Error(msg));
+      }
+    });
+    xhr.addEventListener('error', () => { _activeXhr = null; reject(new Error('Network error during upload')); });
+    xhr.addEventListener('abort', () => { _activeXhr = null; reject(new Error('Upload cancelled')); });
+    xhr.open('POST', '/api/files/upload/chunk');
+    if (state.token) xhr.setRequestHeader('Authorization', 'Bearer ' + state.token);
+    xhr.send(fd);
+  });
+}
+
+async function startUploads() {
+  const startBtn = $('upload-start-btn');
+  const cancelBtn = $('upload-cancel-btn');
+  const errBox = $('upload-error');
+  if (errBox) errBox.style.display = 'none';
+  if (startBtn) startBtn.disabled = true;
+  if (cancelBtn) cancelBtn.style.display = '';
+  _uploadCancelled = false;
+  let anyDone = false;
+  try {
+    for (let idx = 0; idx < _uploadFiles.length; idx++) {
+      if (_uploadCancelled) break;
+      const item = _uploadFiles[idx];
+      if (item.status === 'done') continue;
+      item.status = 'uploading'; renderUploadList();
+      const init = await api('/api/files/upload/init', { method: 'POST', body: JSON.stringify({ path: currentPath, filename: item.file.name }) });
+      _activeUploadId = init.upload_id;
+      const totalChunks = Math.max(1, Math.ceil(item.file.size / UPLOAD_CHUNK_SIZE));
+      for (let c = 0; c < totalChunks; c++) {
+        if (_uploadCancelled) throw new Error('Upload cancelled');
+        const startB = c * UPLOAD_CHUNK_SIZE;
+        const blob = item.file.slice(startB, startB + UPLOAD_CHUNK_SIZE);
+        let attempt = 0;
+        while (true) {
+          try {
+            await uploadChunkXHR(init.upload_id, c, blob, (loaded) => setUploadProgress(idx, startB + loaded));
+            break;
+          } catch (e) {
+            if (_uploadCancelled || attempt >= 1) throw e;
+            attempt++; await new Promise(r => setTimeout(r, 800));
+          }
+        }
+        setUploadProgress(idx, Math.min(item.file.size, startB + blob.size));
+      }
+      await api('/api/files/upload/complete', { method: 'POST', body: JSON.stringify({ upload_id: init.upload_id }) });
+      _activeUploadId = null;
+      item.status = 'done'; item.sent = item.file.size; anyDone = true;
+      renderUploadList();
+    }
+    if (!_uploadCancelled) {
+      toast(anyDone ? 'Upload complete' : 'Nothing to upload', 'success');
+      if (anyDone) loadFiles(currentPath);
+    }
+  } catch (e) {
+    if (errBox) { errBox.textContent = e.message; errBox.style.display = 'block'; }
+    toast('Upload failed: ' + e.message, 'error');
+    renderUploadList();
+  } finally {
+    if (cancelBtn) cancelBtn.style.display = 'none';
+    if (startBtn) startBtn.disabled = !_uploadFiles.some(x => x.status === 'queued' || x.status === 'error');
+    _activeXhr = null;
+  }
+}
+
+async function cancelUploads() {
+  _uploadCancelled = true;
+  try { if (_activeXhr) _activeXhr.abort(); } catch {}
+  if (_activeUploadId) {
+    try { await api('/api/files/upload/cancel', { method: 'POST', body: JSON.stringify({ upload_id: _activeUploadId }) }); } catch {}
+    _activeUploadId = null;
+  }
+  _uploadFiles.forEach(x => { if (x.status === 'uploading') x.status = 'queued'; });
+  renderUploadList();
+  const btn = $('upload-start-btn'); if (btn) btn.disabled = !_uploadFiles.length;
+  const cb = $('upload-cancel-btn'); if (cb) cb.style.display = 'none';
+}
+
+// kept for compatibility (old hidden input, no longer used by page)
+async function uploadFile(input) {
+  const files = input && input.files ? [...input.files] : [];
+  if (files.length) { openUploadModal(); addUploadFiles(files); }
+  if (input) input.value = '';
+}
+
+let _moveSrc = null;
+
+function openMoveModal(path, name) {
+  _moveSrc = path;
+  showModal(`Move: ${name}`, `
+    <div class="muted" style="margin-bottom:12px; font-size:12px; word-break:break-all;">${esc(path)}</div>
+    <label class="field"><span>Destination folder</span>
+      <input type="text" id="move-dest" value="${esc(currentPath || '/')}" />
+      <div class="field-hint">Full path of the folder to move it into (the name stays the same, e.g. <span class="mono">${esc(name)}</span>). Must be inside an allowed file root. Trailing slash is optional.</div>
+    </label>
+    <div id="move-error" class="form-error" style="display:none"></div>
+  `, `
+    <button class="btn btn-ghost" onclick="hideModal(true)">Cancel</button>
+    <button class="btn btn-primary" id="move-submit-btn" onclick="submitMove()">Move here</button>
+  `);
+  setTimeout(() => { const el = $('move-dest'); if (el) { el.focus(); el.select(); } }, 50);
+}
+
+async function submitMove() {
+  const err = $('move-error');
+  if (err) err.style.display = 'none';
+  if (!_moveSrc) return;
+  const destDir = ($('move-dest').value.trim().replace(/\/+$/, '')) || '/';
+  const base = _moveSrc.split('/').filter(Boolean).pop() || _moveSrc;
+  const dst = destDir + '/' + base;
+  if (dst === _moveSrc) {
+    if (err) { err.textContent = 'That is already its current location.'; err.style.display = 'block'; }
+    return;
+  }
+  const btn = $('move-submit-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Moving…'; }
+  try {
+    await api('/api/files/rename', { method: 'POST', body: JSON.stringify({ src: _moveSrc, dst }) });
+    toast(`Moved ${base} → ${destDir}`, 'success');
+    hideModal(true);
+    loadFiles(currentPath);
+  } catch (e) {
+    if (err) { err.textContent = e.message; err.style.display = 'block'; }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Move here'; }
+  }
+}
+
+function downloadFile(path) {
+  const token = encodeURIComponent(state.token || '');
+  const url = `/api/files/download?path=${encodeURIComponent(path)}&token=${token}`;
+  window.open(url, '_blank');
+}
+
+async function zipPath(path, name, isDir) {
+  const defaultDest = path + '.zip';
+  const dest = prompt(`Create zip for "${name}".\n\nDestination (.zip):`, defaultDest);
+  if (dest === null) return;
+  try {
+    toast('Creating zip...');
+    const res = await api('/api/files/zip', { method: 'POST', body: JSON.stringify({ path, dest: dest.trim() || null }) });
+    toast('Zip created: ' + (res.name || 'archive.zip'), 'success');
+    loadFiles(currentPath);
+  } catch (e) {
+    toast('Zip failed: ' + e.message, 'error');
+  }
+}
+
+async function unzipPath(path, name) {
+  const base = name.toLowerCase().endsWith('.zip') ? name.slice(0, -4) : (name + '_extracted');
+  const parent = path.substring(0, path.lastIndexOf('/')) || '/';
+  const defaultDest = parent + '/' + base;
+  const dest = prompt(`Extract "${name}" to folder:`, defaultDest);
+  if (dest === null) return;
+  try {
+    toast('Extracting zip...');
+    const res = await api('/api/files/unzip', { method: 'POST', body: JSON.stringify({ path, dest: dest.trim() || null }) });
+    toast('Extracted to: ' + (res.name || 'folder'), 'success');
+    loadFiles(currentPath);
+  } catch (e) {
+    toast('Unzip failed: ' + e.message, 'error');
+  }
+}
+
+// ---------- Services ----------
+async function loadServices() {
+  try {
+    const data = await api('/api/system/services');
+    if (!data.available) {
+      $('services-sub').textContent = 'systemctl not available on this system';
+      renderServices([]);
+      return;
+    }
+    state.services = data.services || [];
+    $('services-sub').textContent = `${state.services.length} services`;
+    renderServices(state.services);
+  } catch (e) {
+    $('services-sub').textContent = 'Failed to load services';
+    renderServices([]);
+  }
+}
+
+function renderServices(list) {
+  const tbody = $('services-table').querySelector('tbody');
+  if (!list.length) { tbody.innerHTML = '<tr><td colspan="5" class="table-empty">No services to show.</td></tr>'; return; }
+  tbody.innerHTML = list.map(s => {
+    const activeBadge = s.active === 'active' ? '<span class="badge badge-green">active</span>'
+      : s.active === 'failed' ? '<span class="badge badge-red">failed</span>'
+      : s.active === 'inactive' ? '<span class="badge badge-gray">inactive</span>'
+      : `<span class="badge badge-gray">${esc(s.active)}</span>`;
+    return `
+      <tr>
+        <td class="mono" style="font-size:12px">${esc(s.name)}</td>
+        <td>${activeBadge}</td>
+        <td class="muted">${esc(s.sub || '')}</td>
+        <td class="muted" style="max-width:380px">${esc(s.description || '')}</td>
+        <td class="actions-cell">
+          <button class="btn btn-small btn-secondary" onclick="serviceAction('${esc(s.name)}','start')">Start</button>
+          <button class="btn btn-small btn-ghost" onclick="serviceAction('${esc(s.name)}','restart')">Restart</button>
+          <button class="btn btn-small btn-ghost" onclick="serviceAction('${esc(s.name)}','stop')">Stop</button>
+        </td>
+      </tr>`;
+  }).join('');
+}
+
+function filterServices() {
+  const q = $('service-filter').value.toLowerCase().trim();
+  const filtered = state.services.filter(s =>
+    !q || s.name.toLowerCase().includes(q) || (s.description || '').toLowerCase().includes(q) || (s.active || '').toLowerCase().includes(q)
+  );
+  renderServices(filtered);
+}
+
+async function serviceAction(name, action) {
+  try {
+    await api(`/api/system/services/${encodeURIComponent(name)}`, { method: 'POST', body: JSON.stringify({ action }) });
+    toast(`Service ${name}: ${action}`, 'success');
+    loadServices();
+  } catch (e) {
+    toast('Service action failed: ' + e.message, 'error');
+  }
+}
+
+let _openMenu = null;
+let _openMenuHome = null;
+
+function toggleActionMenu(e) {
+  e.preventDefault();
+  e.stopPropagation();
+  const btn = e.currentTarget;
+  const menu = btn.parentElement ? btn.parentElement.querySelector('.menu') : null;
+  if (!menu) return;
+  const wasOpen = menu.classList.contains('open');
+  closeActionMenus();
+  if (wasOpen) return;
+
+  // Portal the menu to <body> so position:fixed is relative to the viewport.
+  // (Ancestors with backdrop-filter/filter would otherwise hijack fixed
+  //  positioning and offset the popup - that was the old bug.)
+  _openMenuHome = { parent: menu.parentNode, next: menu.nextSibling };
+  document.body.appendChild(menu);
+  menu.classList.add('open');
+  menu.style.position = 'fixed';
+  menu.style.width = '180px';
+  menu.style.zIndex = '9999';
+  menu.style.right = 'auto';
+
+  const r = btn.getBoundingClientRect();
+  const mw = 180;
+  const mh = menu.offsetHeight || 220;
+  let top = r.bottom + 6;
+  if (top + mh > window.innerHeight - 8) top = Math.max(8, r.top - mh - 6);
+  let left = r.right - mw;
+  if (left < 8) left = 8;
+  if (left + mw > window.innerWidth - 8) left = Math.max(8, window.innerWidth - mw - 8);
+  menu.style.top = top + 'px';
+  menu.style.left = left + 'px';
+  _openMenu = menu;
+}
+
+function closeActionMenus() {
+  document.querySelectorAll('.menu.open').forEach(m => {
+    m.classList.remove('open');
+    m.style.position = '';
+    m.style.top = '';
+    m.style.left = '';
+    m.style.right = '';
+    m.style.width = '';
+    m.style.zIndex = '';
+    // put the menu back into its row placeholder
+    if (_openMenuHome && m === _openMenu && _openMenuHome.parent) {
+      const home = _openMenuHome;
+      if (home.next && home.next.parentNode === home.parent) home.parent.insertBefore(m, home.next);
+      else home.parent.appendChild(m);
+    }
+  });
+  _openMenu = null;
+  _openMenuHome = null;
+}
+
+document.addEventListener('click', () => closeActionMenus());
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeActionMenus(); });
+window.addEventListener('scroll', () => closeActionMenus(), true);
+window.addEventListener('resize', () => closeActionMenus());
+
+// ---------- Terminal ----------
+function terminalUrl() {
+  const token = encodeURIComponent(state.token || '');
+  return `/static/terminal.html?token=${token}`;
+}
+
+function loadTerminal() {
+  const frame = $('terminal-frame');
+  if (!frame) return;
+  if (!state.token) return;
+  frame.src = terminalUrl();
+}
+
+function reloadTerminal() {
+  const frame = $('terminal-frame');
+  if (!frame) return;
+  frame.src = terminalUrl();
+}
+
+function openTerminalNewTab() {
+  window.open(terminalUrl(), '_blank');
+}
+
+// ---------- Wire up ----------
+document.addEventListener('DOMContentLoaded', () => {
+  $('login-form').addEventListener('submit', handleLogin);
+  $('logout-btn').addEventListener('click', () => handleLogout(false));
+  $('refresh-dashboard').addEventListener('click', loadDashboard);
+  $('mobile-menu-btn').addEventListener('click', () => { const sb = $('sidebar'); if (sb) sb.classList.toggle('open'); });
+
+  document.querySelectorAll('.nav-item[data-page]').forEach(btn => {
+    btn.addEventListener('click', () => navigate(btn.dataset.page));
+  });
+
+  // Apps tabs
+  document.querySelectorAll('[data-app-tab]').forEach(tab => {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('[data-app-tab]').forEach(t => t.classList.remove('active'));
+      tab.classList.add('active');
+      state.appsFilter = tab.dataset.appTab;
+      saveUiState({ appsFilter: state.appsFilter });
+      renderApps();
+    });
+  });
+
+  window.addEventListener('scroll', () => {
+    if (!state.token) return;
+    clearTimeout(_scrollSaveTimer);
+    _scrollSaveTimer = setTimeout(() => saveUiState({}), 250);
+  }, { passive: true });
+  window.addEventListener('beforeunload', () => saveUiState({}));
+
+  checkAuth();
+});
