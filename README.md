@@ -45,6 +45,24 @@ preserve `data/` (and `.venv`).
 
 ---
 
+### Install from the private git repo (recommended for new servers)
+
+```bash
+git clone git@github.com:<your-user>/server-management-panel.git ~/server-panel
+cd ~/server-panel
+sudo ./install.sh
+```
+
+Updates on an installed server:
+
+```bash
+cd ~/server-panel && git pull && sudo ./install.sh --skip-apt   # or: sudo ./install.sh --update
+```
+
+`data/` (login secret, deployed apps, uploads) and `.venv/` are never
+committed — a fresh clone starts with a clean `admin`/`admin` login.
+
+---
 ## Features
 
 ### Dashboard
