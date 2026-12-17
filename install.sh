@@ -36,9 +36,37 @@ SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURC
 SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
 SERVICE_NAME="server-panel"
 
-log()  { printf '\n\033[1;34m== SMPV2 ==\033[0m %s\n' "$*"; }
+log()  { printf '\n\033[1;34m== SMPV2 ==\033[0m [+%s] %s\n' "$(fmt_duration $(( SECONDS - START_TS )))" "$*"; }
 warn() { printf '\033[1;33m[warn]\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31m[error]\033[0m %s\n' "$*" >&2; exit 1; }
+
+# --- Progress tracker: step bar + elapsed + ETA -------------------------------
+START_TS=$SECONDS
+TOTAL_STEPS=10
+CURRENT_STEP=0
+fmt_duration() {
+  local s="${1:-0}"
+  printf '%02d:%02d' $(( s / 60 )) $(( s % 60 ))
+}
+progress() {
+  CURRENT_STEP=$(( CURRENT_STEP + 1 ))
+  local elapsed=$(( SECONDS - START_TS ))
+  local pct=$(( CURRENT_STEP * 100 / TOTAL_STEPS ))
+  local width=24
+  local filled=$(( CURRENT_STEP * width / TOTAL_STEPS ))
+  local empty=$(( width - CURRENT_STEP * width / TOTAL_STEPS ))
+  local bar="" i
+  for ((i=0; i<filled; i++)); do bar="${bar}#"; done
+  for ((i=0; i<empty; i++)); do bar="${bar}-"; done
+  local eta="--:--"
+  if [ "$CURRENT_STEP" -ge "$TOTAL_STEPS" ]; then
+    eta="00:00"
+  elif [ "$CURRENT_STEP" -gt 0 ] && [ "$elapsed" -gt 0 ]; then
+    eta="$(fmt_duration $(( elapsed * (TOTAL_STEPS - CURRENT_STEP) / CURRENT_STEP )))"
+  fi
+  printf '\n[progress] [%s] %3d%%  step %d/%d  elapsed %s  eta %s  | %s\n' \
+    "$bar" "$pct" "$CURRENT_STEP" "$TOTAL_STEPS" "$(fmt_duration "$elapsed")" "$eta" "$*"
+}
 
 usage() {
   cat <<EOF
@@ -164,6 +192,7 @@ echo " Panel URL : http://<server-ip>:$PANEL_PORT"
 echo "======================================================================"
 
 # --- 0. Optional: pull latest panel code (git checkouts only) ------------------
+progress "Checking for panel code updates"
 if [ "$UPDATE_CODE" -eq 1 ]; then
   log "Checking for panel code updates..."
   if [ -d "$PANEL_DIR/.git" ]; then
@@ -180,6 +209,7 @@ if [ "$UPDATE_CODE" -eq 1 ]; then
 fi
 
 # --- 1. System packages --------------------------------------------------------
+progress "System packages (apt)"
 if [ "$SKIP_APT" -eq 0 ]; then
   log "Updating package lists..."
   run_root apt-get update -y
@@ -198,6 +228,7 @@ else
 fi
 
 # --- 2. Enable services + group membership -------------------------------------
+progress "Enabling Docker / libvirt + user groups"
 log "Enabling Docker and libvirt services..."
 run_root systemctl enable docker >/dev/null 2>&1 || true
 run_root systemctl enable libvirtd >/dev/null 2>&1 || true
@@ -208,6 +239,7 @@ log "Adding $PANEL_USER to docker/libvirt/kvm groups (for shell use; the service
 run_root usermod -aG docker,libvirt,kvm "$PANEL_USER" || true
 
 # --- 3. Restricted sudoers for the panel ---------------------------------------
+progress "Restricted sudo rules"
 log "Installing restricted sudo rules for the panel user..."
 SUDOERS_TMP="$(mktemp)"
 cat > "$SUDOERS_TMP" <<EOF
@@ -219,6 +251,7 @@ rm -f "$SUDOERS_TMP"
 run_root visudo -cf /etc/sudoers.d/server-panel >/dev/null || die "sudoers validation failed"
 
 # --- 4. Python virtualenv + panel dependencies ---------------------------------
+progress "Python virtualenv + dependencies (pip)"
 log "Setting up Python virtualenv in $PANEL_DIR/.venv ..."
 VENV_PY="$PANEL_DIR/.venv/bin/python"
 if [ ! -x "$VENV_PY" ]; then
@@ -236,6 +269,7 @@ run_root chown -R "$PANEL_USER" "$PANEL_DIR/.venv" 2>/dev/null || true
 # On a fresh server the panel folder is often copied/extracted as root. The
 # service runs as $PANEL_USER and must be able to write data/secret.key etc.,
 # otherwise uvicorn exits instantly (systemctl: code=exited, status=1/FAILURE).
+progress "Runtime ownership + preflight import"
 log "Fixing runtime directory ownership for $PANEL_USER..."
 run_root install -d -o "$PANEL_USER" -g "$PANEL_USER" -m 755 \
   "$PANEL_DIR" "$PANEL_DIR/data" "$PANEL_DIR/data/apps" "$PANEL_DIR/data/uploads" \
@@ -248,6 +282,7 @@ fi
 log "Preflight import OK."
 
 # --- 5. systemd service ---------------------------------------------------------
+progress "Installing systemd service"
 log "Installing systemd service ($SERVICE_NAME)..."
 UNIT_TMP="$(mktemp)"
 cat > "$UNIT_TMP" <<EOF
@@ -278,6 +313,7 @@ run_root systemctl enable "$SERVICE_NAME" >/dev/null 2>&1 || true
 run_root systemctl restart "$SERVICE_NAME"
 
 # --- 6. Health check + firewall sync --------------------------------------------
+progress "Waiting for panel health check"
 log "Waiting for the panel to come up..."
 OK=0
 for _ in $(seq 1 20); do
@@ -294,6 +330,7 @@ fi
 
 # Open existing containers' ports in UFW (also kept in sync by the panel itself).
 if [ -x "$VENV_PY" ]; then
+  progress "Syncing firewall rules for containers"
   log "Syncing firewall rules for existing containers..."
   ( cd "$PANEL_DIR" && "$VENV_PY" - <<'PYEOF' ) || warn "Firewall sync skipped (see journal). You can re-run it from the Docker tab button."
 from backend.app.services import firewall_service
@@ -303,6 +340,7 @@ PYEOF
 fi
 
 # --- 7. Summary -------------------------------------------------------------------
+progress "Finishing"
 SERVER_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 SERVER_IP="${SERVER_IP:-<server-ip>}"
 cat <<EOF
@@ -323,3 +361,5 @@ cat <<EOF
  automatically. Firewall container-port rules also re-sync on boot.
 ======================================================================
 EOF
+
+printf '\nTotal install time: %s\n' "$(fmt_duration $(( SECONDS - START_TS )))"
