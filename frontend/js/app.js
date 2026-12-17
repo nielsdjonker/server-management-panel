@@ -2175,6 +2175,154 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeActio
 window.addEventListener('scroll', () => closeActionMenus(), true);
 window.addEventListener('resize', () => closeActionMenus());
 
+// ---------- Firewall (UFW) ----------
+// NOTE: this block was accidentally spliced out by a later menu patch
+// (navigate() still called loadFirewall, leaving the page stuck on
+// "Checking..."). Restored here; keep away from toggleActionMenu splices.
+let _fwLan = null;
+let _fwRules = [];
+
+async function loadFirewall() {
+  const stEl = $('fw-status-text');
+  if (stEl) stEl.textContent = 'Loading firewall rules…';
+  try {
+    const s = await api('/api/firewall/status');
+    _fwLan = s.lan || null;
+    _fwRules = s.rules || [];
+    renderFirewallStatus(s);
+    renderFirewallRules();
+  } catch (e) {
+    if (stEl) stEl.textContent = 'Failed to load firewall status: ' + e.message;
+  }
+}
+
+function renderFirewallStatus(s) {
+  const txt = $('fw-status-text');
+  const meta = $('fw-status-meta');
+  if (txt) {
+    txt.innerHTML = s.active
+      ? '<span class="badge badge-green">Active</span> <span style="margin-left:8px">Firewall is protecting this host.</span>'
+      : '<span class="badge badge-red">Disabled</span> <span style="margin-left:8px">Firewall is OFF — all ports are open. Enable it (SSH + panel port are auto-allowed first).</span>';
+  }
+  if (meta) meta.textContent = (s.defaults ? 'Defaults: ' + s.defaults : '') + (_fwLan ? ' · LAN: ' + _fwLan : '') + (s.error ? ' · WARNING: ' + s.error : '');
+  const en = $('fw-enable-btn'); if (en) en.style.display = s.active ? 'none' : '';
+  const dis = $('fw-disable-btn'); if (dis) dis.style.display = s.active ? '' : 'none';
+  const sub = $('fw-rules-sub'); if (sub) sub.textContent = (s.rules || []).length + ' rule(s)' + (s.active ? '' : ' — inactive, rules are stored but not enforced');
+}
+
+function fwActionBadge(action) {
+  const a = (action || '').toUpperCase();
+  if (a === 'ALLOW') return '<span class="badge badge-green">ALLOW</span>';
+  if (a === 'DENY') return '<span class="badge badge-red">DENY</span>';
+  if (a === 'REJECT') return '<span class="badge badge-red">REJECT</span>';
+  if (a === 'LIMIT') return '<span class="badge badge-yellow">LIMIT</span>';
+  return `<span class="badge badge-gray">${esc(a)}</span>`;
+}
+
+function renderFirewallRules() {
+  const tbodyEl = $('fw-rules-table');
+  if (!tbodyEl) return;
+  const tbody = tbodyEl.querySelector('tbody');
+  if (!_fwRules.length) {
+    tbody.innerHTML = '<tr><td colspan="6" class="table-empty">No firewall rules. Open a port above to create one.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = _fwRules.map(r => `
+    <tr>
+      <td class="mono">${esc(r.num)}</td>
+      <td class="mono" style="font-size:12px;">${esc(r.to)} <span class="muted">(${esc((r.direction || '').toLowerCase())})</span></td>
+      <td>${fwActionBadge(r.action)}</td>
+      <td class="mono" style="font-size:12px;">${esc(r.from)}</td>
+      <td class="muted" style="font-size:12px;">${esc(r.comment || '')}</td>
+      <td class="actions-cell"><button class="btn btn-small btn-danger" onclick="deleteFirewallRule(${r.num})">Delete</button></td>
+    </tr>
+  `).join('');
+}
+
+async function setFirewallEnabled(enabled) {
+  if (!enabled && !confirm('Disable the host firewall?\n\nAll ports will be open until you re-enable it. Rules are kept.')) return;
+  try {
+    await api(enabled ? '/api/firewall/enable' : '/api/firewall/disable', { method: 'POST', body: JSON.stringify({ enabled }) });
+    toast(enabled ? 'Firewall enabled' : 'Firewall disabled', enabled ? 'success' : 'warn');
+    loadFirewall();
+  } catch (e) {
+    toast('Firewall toggle failed: ' + e.message, 'error');
+  }
+}
+
+function fwFromChanged() {
+  const sel = $('fw-rule-fromsel').value;
+  const customWrap = $('fw-rule-fromcustom-wrap');
+  const commentWrap = $('fw-rule-comment-wrap');
+  if (customWrap) customWrap.style.display = sel === 'custom' ? '' : 'none';
+  if (commentWrap) commentWrap.style.flex = sel === 'custom' ? '' : '1';
+}
+
+async function quickPort(open) {
+  const err = $('fw-quick-error');
+  if (err) err.style.display = 'none';
+  const port = parseInt($('fw-quick-port').value, 10);
+  const protocol = $('fw-quick-proto').value;
+  if (!port || port < 1 || port > 65535) {
+    if (err) { err.textContent = 'Enter a valid port (1-65535).'; err.style.display = 'block'; }
+    return;
+  }
+  try {
+    await api(open ? '/api/firewall/ports/open' : '/api/firewall/ports/close', {
+      method: 'POST',
+      body: JSON.stringify({ port, protocol }),
+    });
+    toast(open ? `Port ${port}/${protocol} opened` : `Port ${port}/${protocol} closed`, 'success');
+    loadFirewall();
+  } catch (e) {
+    if (err) { err.textContent = e.message; err.style.display = 'block'; }
+  }
+}
+
+async function submitAddFirewallRule() {
+  const err = $('fw-add-error');
+  if (err) err.style.display = 'none';
+  const fromSel = $('fw-rule-fromsel').value;
+  let from_ip = null;
+  if (fromSel === 'lan') from_ip = _fwLan || null;
+  else if (fromSel === 'custom') from_ip = $('fw-rule-from').value.trim() || null;
+  const body = {
+    action: $('fw-rule-action').value,
+    direction: $('fw-rule-direction').value,
+    target: $('fw-rule-target').value.trim(),
+    protocol: $('fw-rule-proto').value,
+    from_ip,
+    comment: $('fw-rule-comment').value.trim(),
+  };
+  if (!body.target) {
+    if (err) { err.textContent = 'Port/target is required (e.g. 8080, 8000:8010, ssh, 53/udp).'; err.style.display = 'block'; }
+    return;
+  }
+  const btn = $('fw-add-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Adding…'; }
+  try {
+    await api('/api/firewall/rules', { method: 'POST', body: JSON.stringify(body) });
+    toast('Firewall rule added', 'success');
+    $('fw-rule-target').value = '';
+    loadFirewall();
+  } catch (e) {
+    if (err) { err.textContent = e.message; err.style.display = 'block'; }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Add rule'; }
+  }
+}
+
+async function deleteFirewallRule(num) {
+  if (!confirm(`Delete firewall rule #${num}?\n\nRule numbers shift after deletion; the list will refresh.`)) return;
+  try {
+    await api('/api/firewall/rules/' + encodeURIComponent(num), { method: 'DELETE' });
+    toast('Rule #' + num + ' deleted', 'success');
+    loadFirewall();
+  } catch (e) {
+    toast('Delete failed: ' + e.message, 'error');
+  }
+}
+
 // ---------- Terminal ----------
 function terminalUrl() {
   const token = encodeURIComponent(state.token || '');

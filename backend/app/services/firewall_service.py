@@ -188,8 +188,11 @@ def sync_all_container_ports() -> Dict[str, Any]:
 
 
 def _ufw_numbered() -> str:
-    r = subprocess.run(["sudo", "-n", "/usr/sbin/ufw", "status", "numbered"], capture_output=True, text=True, timeout=20)
-    return (r.stdout or "").strip()
+    try:
+        r = subprocess.run(["sudo", "-n", "/usr/sbin/ufw", "status", "numbered"], capture_output=True, text=True, timeout=20)
+        return (r.stdout or "").strip()
+    except Exception:
+        return ""
 
 
 def list_rules() -> List[Dict[str, Any]]:
@@ -213,18 +216,38 @@ def list_rules() -> List[Dict[str, Any]]:
 
 
 def detailed_status() -> Dict[str, Any]:
-    r = subprocess.run(["sudo", "-n", "/usr/sbin/ufw", "status", "verbose"], capture_output=True, text=True, timeout=20)
-    verbose = (r.stdout or "").strip()
+    # Never fail hard: on a fresh server UFW/sudo may be missing or slow.
+    # Degrade to active=False + empty rules + an error note instead of a 500
+    # (which left the UI stuck on its initial "Checking..." text).
+    verbose = ""
+    error = None
+    try:
+        r = subprocess.run(["sudo", "-n", "/usr/sbin/ufw", "status", "verbose"], capture_output=True, text=True, timeout=20)
+        verbose = (r.stdout or "").strip()
+        if not verbose and (r.stderr or "").strip():
+            error = (r.stderr or "").strip()[:300]
+    except Exception as e:
+        error = str(e)
     defaults = None
     for line in verbose.splitlines():
         if line.strip().lower().startswith("default:"):
             defaults = line.split(":", 1)[1].strip()
+    try:
+        rules = list_rules()
+    except Exception as e:
+        rules = []
+        error = error or str(e)
+    try:
+        lan = lan_subnet()
+    except Exception:
+        lan = None
     return {
-        "active": ("Status: active" in verbose) or ufw_active(),
+        "active": ("Status: active" in verbose),
         "defaults": defaults,
-        "lan": lan_subnet(),
-        "rules": list_rules(),
+        "lan": lan,
+        "rules": rules,
         "verbose": verbose,
+        "error": error,
     }
 
 
