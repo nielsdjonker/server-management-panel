@@ -1,4 +1,4 @@
-# Server Management Pannel V2 (SMPV2)
+# Server Management Pannel V0.0.1 (SMP)
 
 A self-hosted web panel for managing a home/office Linux server (Ubuntu Server)
 from a browser: websites & game servers, Docker containers, KVM virtual
