@@ -716,21 +716,31 @@ http:
 APP_KINDS = ("website", "game", "docker")
 
 
-def update_app_kind(name: str, kind: str):
-    """Reassign an app's classification (website | game | docker).
+def update_app_kind(name: str, kind: str = None, display_name: str = None, description: str = None):
+    """Update an app's metadata: classification and/or display name.
 
-    Purely metadata (app.json): affects the tile label/icon and the
-    Apps-page filter tab it shows under. No container changes.
+    Purely metadata (app.json): kind affects the tile label/filter tab,
+    display_name (empty = fall back to the slug name) is what the tile
+    title shows. No container changes.
     """
-    kind = str(kind or "").strip().lower()
-    if kind not in APP_KINDS:
-        raise ValueError("Kind must be one of: " + ", ".join(APP_KINDS))
     p = _app_dir(name)
     meta_path = p / "app.json"
     if not meta_path.exists():
         raise FileNotFoundError("App not found")
     meta = json.loads(meta_path.read_text())
-    meta["kind"] = kind
+    if kind is not None:
+        kind = str(kind or "").strip().lower()
+        if kind not in APP_KINDS:
+            raise ValueError("Kind must be one of: " + ", ".join(APP_KINDS))
+        meta["kind"] = kind
+    if display_name is not None:
+        dn = str(display_name).strip()[:80]
+        if dn:
+            meta["display_name"] = dn
+        else:
+            meta.pop("display_name", None)
+    if description is not None:
+        meta["description"] = str(description).strip()[:300]
     meta_path.write_text(json.dumps(meta, indent=2))
     return get_app(name)
 

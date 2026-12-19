@@ -578,6 +578,8 @@ code {
   z-index: 100;
 }
 .modal {
+  display: flex;
+  flex-direction: column;
   width: 100%;
   max-width: 680px;
   max-height: calc(100vh - 48px);
@@ -600,11 +602,14 @@ code {
   font-size: 24px; line-height: 1; padding: 4px; cursor: pointer;
 }
 .modal-close:hover { color: var(--text); }
-.modal-body { padding: 18px 20px; }
+.modal-body { padding: 18px 20px; overflow-y: auto; }
 .modal-footer {
   padding: 14px 20px;
   border-top: 1px solid var(--border-soft);
   display: flex; justify-content: flex-end; gap: 10px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  background: var(--panel);
 }
 
 /* ============ Toasts ============ */
@@ -791,6 +796,10 @@ code {
   .topbar-brand-name { display: none; }
   .login-screen { padding: 20px 14px; }
   .login-card { padding: 24px 20px 20px; }
+  .modal-footer { padding: 12px 14px; }
+  .modal-footer .btn { flex: 1 1 42%; justify-content: center; }
+  .modal-footer .btn-primary { flex: 1 1 100%; order: -1; }
+  .modal-footer > div[style] { display: none; }
   #file-root-select { max-width: min(300px, 78vw); width: 100%; }
   #server-select { width: 130px !important; min-width: 0 !important; }
   .panel-header > *, .row-actions { min-width: 0; }

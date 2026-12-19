@@ -511,8 +511,8 @@ function appCard(app) {
         <div class="app-card-title">
           <div class="app-icon ${app.kind === 'game' ? 'game' : ''}">${esc(icon)}</div>
           <div>
-            <h4>${esc(app.name)}</h4>
-            <div class="app-meta">${esc(kindLabel)} · ${esc(app.template || 'custom')}</div>
+            <h4>${esc(app.display_name || app.name)}</h4>
+            <div class="app-meta">${esc(kindLabel)} · ${esc(app.template || 'custom')}${app.display_name && app.display_name !== app.name ? ' · ' + esc(app.name) : ''}</div>
           </div>
         </div>
         ${appStatusBadge(app.status)}
@@ -558,6 +558,16 @@ async function openAppDetails(name) {
         <span class="badge badge-gray">Port ${esc(app.port)}</span>
       </div>
       <div class="field">
+        <span>Display name</span>
+        <input type="text" id="app-display-name" value="${esc(app.display_name || '')}" placeholder="${esc(app.name)}" maxlength="80" />
+        <div class="field-hint">Shown on the tile instead of the slug name. Leave empty to use the slug.</div>
+      </div>
+      <div class="field">
+        <span>Description</span>
+        <textarea id="app-description" rows="2" maxlength="300" placeholder="What is this app for?">${esc(app.description || '')}</textarea>
+        <div class="field-hint">Shown under the app name on its tile.</div>
+      </div>
+      <div class="field">
         <span>Type (reassign classification)</span>
         <div style="display:flex; gap:8px; align-items:flex-start;">
           <select id="app-kind-select" style="flex:1">
@@ -565,7 +575,7 @@ async function openAppDetails(name) {
             <option value="game" ${app.kind === 'game' ? 'selected' : ''}>Game server</option>
             <option value="docker" ${app.kind === 'docker' ? 'selected' : ''}>Docker container</option>
           </select>
-          <button type="button" class="btn btn-secondary" onclick="saveAppKind('${esc(name)}')">Save type</button>
+          <button type="button" class="btn btn-secondary" onclick="saveAppKind('${esc(name)}')">Save</button>
         </div>
         <div class="field-hint">Only changes how this tile is labelled/filtered on the Apps page (plain Docker containers are always “Docker”).</div>
       </div>
@@ -605,9 +615,11 @@ async function openAppDetails(name) {
 
 async function saveAppKind(name) {
   const kind = $('app-kind-select').value;
+  const display_name = $('app-display-name') ? $('app-display-name').value.trim() : '';
+  const description = $('app-description') ? $('app-description').value.trim() : '';
   try {
-    await api(`/api/apps/${encodeURIComponent(name)}/kind`, { method: 'POST', body: JSON.stringify({ kind }) });
-    toast('Type set to ' + kind, 'success');
+    await api(`/api/apps/${encodeURIComponent(name)}/kind`, { method: 'POST', body: JSON.stringify({ kind, display_name, description }) });
+    toast('Saved' + (display_name ? ' display name “' + display_name + '”' : ''), 'success');
     loadApps();
     openAppDetails(name);
   } catch (e) { toast('Failed: ' + e.message, 'error'); }
