@@ -227,7 +227,7 @@ code {
 .topbar-brand-name { font-size: 15px; font-weight: 600; color: #fff; letter-spacing: 0.01em; white-space: nowrap; }
 .topbar-sep { width: 1px; height: 28px; background: var(--border); flex-shrink: 0; }
 .topbar h2 { margin: 0; font-size: 16px; font-weight: 600; color: var(--text); white-space: nowrap; }
-.topbar p { margin: 0; font-size: 12px; white-space: nowrap; }
+.topbar p { margin: 0; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .topbar-titleblock { display: flex; flex-direction: column; justify-content: center; min-width: 0; }
 .topbar-right { display: flex; align-items: center; gap: 10px; }
 .mobile-menu-btn {
@@ -350,7 +350,14 @@ code {
   margin-bottom: 18px;
   flex-wrap: wrap;
 }
-.page-header-row p { margin: 0; max-width: 760px; }
+.page-header-row p {
+  margin: 0;
+  max-width: 760px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.page-header-row > div:first-child { min-width: 0; }
 .row-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 
 /* ============ Cards / panels (TrueNAS widgets) ============ */

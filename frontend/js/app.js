@@ -189,6 +189,8 @@ function showShell() {
     document.querySelectorAll('[data-app-tab]').forEach(tb => tb.classList.toggle('active', tb.dataset.appTab === saved.appsFilter));
   }
   loadServersState();
+  // Page-top descriptions are one-liners (CSS ellipsis) — full text on hover.
+  document.querySelectorAll('.page-header-row p, .topbar p').forEach(el => { if (!el.title) el.title = el.textContent.trim(); });
   const targetPage = VALID_PAGES.includes(saved.page) ? saved.page : 'dashboard';
   navigate(targetPage);
   startStatsPolling();
@@ -1007,107 +1009,6 @@ async function dockerPrune() {
     toast('Docker prune completed', 'success');
     loadDocker();
   } catch (e) { toast('Prune failed: ' + e.message, 'error'); }
-}
-
-function openRunContainerModal() {
-  showModal('Create / run a container', `
-    <div class="notice notice-info" style="margin-bottom:14px">Tip: if the image isn't on the server yet, the panel will pull it first (that can take a few minutes for big images).</div>
-    <label class="field"><span>Preset</span>
-      <select id="run-preset" onchange="applyRunPreset()">
-        <option value="">Custom</option>
-        <option value="nginx">Web server (nginx) on port 8080</option>
-        <option value="hello">Test (hello-world)</option>
-        <option value="ubuntu">Ubuntu shell (sleep)</option>
-      </select>
-    </label>
-    <div class="form-row">
-      <label class="field"><span>Name (optional)</span><input type="text" id="run-name" placeholder="my-container" /><div class="field-hint">Letters, numbers, -, _, . only. Leave empty for auto-name.</div></label>
-      <label class="field"><span>Image *</span><input type="text" id="run-image" placeholder="nginx:latest" /></label>
-    </div>
-    <div class="form-row">
-      <label class="field"><span>Ports (one per line)</span><textarea id="run-ports" rows="2" placeholder="8080:80"></textarea><div class="field-hint">Format host:container per line. Commas also work.</div></label>
-      <label class="field"><span>Restart policy</span>
-        <select id="run-restart">
-          <option value="unless-stopped" selected>unless-stopped</option>
-          <option value="always">always</option>
-          <option value="on-failure">on-failure</option>
-          <option value="no">no</option>
-        </select>
-      </label>
-    </div>
-    <label class="field"><span>Environment variables (one per line)</span><textarea id="run-env" rows="2" placeholder="KEY=value"></textarea></label>
-    <label class="field"><span>Volumes (one per line)</span><textarea id="run-volumes" rows="2" placeholder="/home/voidserver/data:/data"></textarea></label>
-    <label class="field"><span>Command (optional)</span><input type="text" id="run-cmd" placeholder="extra args passed to the container" /></label>
-    <div id="run-error" class="form-error" style="display:none"></div>
-  `, `
-    <button class="btn btn-ghost" onclick="hideModal(true)">Cancel</button>
-    <button class="btn btn-primary" id="run-submit-btn" onclick="submitRunContainer()">Create container</button>
-  `);
-  const pullInput = $('pull-image-input');
-  if (pullInput && pullInput.value.trim()) $('run-image').value = pullInput.value.trim();
-  const nameInput = $('run-name');
-  if (nameInput) setTimeout(() => nameInput.focus(), 50);
-}
-
-function applyRunPreset() {
-  const v = $('run-preset').value;
-  const set = (id, val) => { const el = $(id); if (el) el.value = val; };
-  if (v === 'nginx') { set('run-image','nginx:latest'); set('run-ports','8080:80'); set('run-cmd',''); if (!$('run-name').value.trim()) set('run-name','my-nginx'); }
-  else if (v === 'hello') { set('run-image','hello-world:latest'); set('run-ports',''); set('run-cmd',''); if (!$('run-name').value.trim()) set('run-name','hello-test'); const r=$('run-restart'); if (r) r.value='no'; }
-  else if (v === 'ubuntu') { set('run-image','ubuntu:latest'); set('run-ports',''); set('run-cmd','sleep infinity'); if (!$('run-name').value.trim()) set('run-name','my-ubuntu'); }
-}
-
-function splitListField(id) {
-  const el = $(id);
-  if (!el) return [];
-  return el.value.split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
-}
-
-async function submitRunContainer() {
-  const err = $('run-error');
-  const btn = $('run-submit-btn');
-  const showErr = (m) => { if (err) { err.textContent = m; err.style.display = 'block'; } };
-  if (err) err.style.display = 'none';
-  const ports = splitListField('run-ports');
-  for (const pp of ports) {
-    if (!/^\d{1,5}:\d{1,5}(\/(tcp|udp))?$/.test(pp) && !/^\d{1,5}(\/(tcp|udp))?$/.test(pp)) {
-      showErr(`Invalid port "${pp}". Use host:container, e.g. 8080:80`); return;
-    }
-  }
-  const body = {
-    name: ($('run-name').value.trim() || null),
-    image: $('run-image').value.trim(),
-    ports,
-    env: (() => { const el = $('run-env'); return el ? el.value.split(/\n+/).map(x => x.trim()).filter(Boolean) : []; })(),
-    volumes: splitListField('run-volumes'),
-    restart: $('run-restart').value,
-    cmd: $('run-cmd').value.trim() || null,
-  };
-  if (!body.image) { showErr('Image is required (e.g. nginx:latest).'); return; }
-  if (body.name && !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(body.name)) { showErr('Invalid container name. Use letters, numbers, -, _, . only.'); return; }
-  if (btn) { btn.disabled = true; btn.textContent = 'Creating… (pulling image if needed)'; }
-  try {
-    const res = await api('/api/docker/run', { method: 'POST', body: JSON.stringify(body) });
-    toast('Container created: ' + (res.name || body.image), 'success');
-    hideModal(true);
-    navigate('docker');
-    loadDocker();
-  } catch (e) {
-    showErr(e.message);
-  } finally {
-    if (btn) { btn.disabled = false; btn.textContent = 'Create container'; }
-  }
-}
-
-
-// ---------- Edit container (config + compose + files) ----------
-function openFilesAt(path) {
-  currentPath = path;
-  state.currentPath = path;
-  saveUiState({ page: 'files', filesPath: path });
-  navigate('files');
-  // initFiles() was triggered by navigate(); make sure we land on the exact folder
-  setTimeout(() => loadFiles(path), 60);
 }
 
 async function openEditContainer(name) {
