@@ -192,19 +192,22 @@ code {
 .login-foot { margin-top: 18px; font-size: 12px; text-align: center; max-width: 410px; line-height: 1.6; }
 
 /* ============ Shell layout (TrueNAS: full-width top toolbar) ============ */
+/* Flex column (toolbar) + flex row body (menu + main). Grid named areas
+   mis-placed items on small screens, so this avoids grid entirely. */
 .shell {
-  display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
-  grid-template-rows: 52px minmax(0, 1fr);
-  grid-template-areas:
-    "topbar topbar"
-    "sidebar main";
+  display: flex;
+  flex-direction: column;
   min-height: 100vh;
 }
-.shell.collapsed { grid-template-columns: 62px minmax(0, 1fr); }
+.shell-body {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  width: 100%;
+  min-height: 0;
+}
 
 .topbar {
-  grid-area: topbar;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -253,7 +256,6 @@ code {
 
 /* Sidebar (TrueNAS left menu) */
 .sidebar {
-  grid-area: sidebar;
   background: var(--sidebar);
   border-right: 1px solid #000;
   display: flex;
@@ -305,6 +307,7 @@ code {
 .nav-label:first-child { border-top: none; margin-top: 0; }
 
 /* Collapsed sidebar (icons only, TrueNAS-style) */
+.shell.collapsed .sidebar { width: 62px; }
 .shell.collapsed .nav-item { justify-content: center; padding-left: 0; padding-right: 0; }
 .shell.collapsed .nav-item span,
 .shell.collapsed .nav-label,
@@ -334,7 +337,7 @@ code {
 .user-role { font-size: 11px; }
 .user-meta { min-width: 0; }
 
-.main { grid-area: main; min-width: 0; display: flex; flex-direction: column; background: var(--bg); }
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); }
 .content { padding: 20px 24px 44px; max-width: 1560px; width: 100%; margin: 0 auto; }
 .page { display: none; }
 .page.active { display: block; }
@@ -756,8 +759,7 @@ code {
 
 /* ============ Responsive ============ */
 @media (max-width: 980px) {
-  .shell { grid-template-columns: 1fr; grid-template-areas: "topbar" "main"; }
-  .shell.collapsed { grid-template-columns: 1fr; }
+  .shell-body { display: block; }
   .sidebar {
     display: none;
     position: fixed; left: 0; top: 52px; bottom: 0;
@@ -773,6 +775,26 @@ code {
   .topbar { padding: 0 12px; }
   .topbar p { display: none; }
   .stats-grid { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 700px) {
+  /* Page-level horizontal-scroll fixes on phones */
+  .content { padding: 16px 12px 40px; }
+  .panel-body { overflow-x: auto; }
+  .tabs { overflow-x: auto; padding-bottom: 1px; }
+  .input-inline { min-width: 0; max-width: 100%; }
+  .cards-grid { grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); }
+  .data-table th, .data-table td { padding: 8px 10px; }
+  .modal-overlay { padding: 12px; }
+  .modal { max-height: calc(100dvh - 24px); }
+  .btn { white-space: normal; }
+  .row-actions .input-inline { flex: 1 1 160px; }
+  .topbar-brand-name { display: none; }
+  .login-screen { padding: 20px 14px; }
+  .login-card { padding: 24px 20px 20px; }
+  #file-root-select { max-width: min(300px, 78vw); width: 100%; }
+  #server-select { width: 130px !important; min-width: 0 !important; }
+  .panel-header > *, .row-actions { min-width: 0; }
+  .breadcrumbs { min-width: 0; }
 }
 @media (max-width: 600px) {
   .stats-grid { grid-template-columns: 1fr; }
