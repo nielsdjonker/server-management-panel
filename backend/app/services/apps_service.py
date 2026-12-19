@@ -802,6 +802,31 @@ CMD ["npm", "start"]
 """
         return compose, files
 
+    if template == "wg-easy":
+        files["README.txt"] = "WireGuard VPN server with web UI (wg-easy).\nFirst visit: the setup wizard creates your admin user. Web UI port = app port; WireGuard listens on UDP 51820 (published fixed). Create clients in the UI and download/QR their configs. The panel opens published container ports in UFW when the app starts; for access from outside your LAN also forward UDP 51820 on your router to this server.\n"
+        compose = f"""services:
+  app:
+    image: ghcr.io/wg-easy/wg-easy:15
+    container_name: app-{name}
+    ports:
+      - "{port}:51821/tcp"
+      - "51820:51820/udp"
+    volumes:
+      - ./data:/etc/wireguard
+      - /lib/modules:/lib/modules:ro
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    sysctls:
+      - net.ipv4.ip_forward=1
+      - net.ipv4.conf.all.src_valid_mark=1
+      - net.ipv6.conf.all.disable_ipv6=0
+      - net.ipv6.conf.all.forwarding=1
+      - net.ipv6.conf.default.forwarding=1
+    restart: unless-stopped
+"""
+        return compose, files
+
     if template == "traefik-proxy":
         files["README.txt"] = (
             "Traefik reverse proxy (managed by this panel).\n"
@@ -1211,6 +1236,7 @@ def list_templates():
         {"id": "syncthing", "kind": "website", "name": "Syncthing (file sync)", "description": "Peer-to-peer file sync between your devices; web UI on the app port, set a GUI password."},
         {"id": "adguard-home", "kind": "docker", "name": "AdGuard Home (DNS filtering)", "description": "Network-wide ad/tracker blocking DNS. Web UI on the app port; DNS published on host port 53 (tcp+udp)."},
         {"id": "watchtower", "kind": "docker", "name": "Watchtower (auto-updates)", "description": "Automatically updates running containers daily and cleans old images. No web UI."},
+        {"id": "wg-easy", "kind": "docker", "name": "WG-Easy (WireGuard VPN)", "description": "WireGuard VPN server with a web UI for clients/QR/configs (setup wizard on first visit). VPN on UDP 51820; web UI on the app port."},
         {"id": "satisfactory", "kind": "game", "name": "Satisfactory", "description": "Satisfactory dedicated server (wolveix image). ~8 GB first download; 8-16 GB RAM recommended."},
         {"id": "rust", "kind": "game", "name": "Rust", "description": "Rust dedicated server (didstopia image, installs on startup). RCON password generated into the compose file; game/query/RCON ports are app port/+1/+2."},
         {"id": "terraria", "kind": "game", "name": "Terraria", "description": "Terraria vanilla server (ryshe image). First start auto-creates a medium world; edit the command in the compose file for size/password."},
