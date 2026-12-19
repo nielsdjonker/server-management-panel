@@ -64,6 +64,15 @@ def _allowed_roots() -> List[Path]:
     for p in _container_bind_roots():
         if p not in roots:
             roots.append(p)
+    # Root Access (Dashboard): while elevated, the whole filesystem is browsable
+    try:
+        from ..auth import is_root_elevated
+        if is_root_elevated():
+            rootfs = Path("/")
+            if rootfs not in roots:
+                roots.append(rootfs)
+    except Exception:
+        pass
     return roots
 
 

@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, Response, Depends
 from pydantic import BaseModel
-from ..auth import authenticate, create_token, get_current_user, save_admin, get_admin, ensure_admin
+from ..auth import authenticate, create_token, get_current_user, save_admin, get_admin, ensure_admin, root_status, enable_root, disable_root
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -47,6 +47,28 @@ def me(user=Depends(get_current_user)):
         from ..auth import verify_password
         needs_password_change = verify_password("admin", admin["password_hash"])
     return {"username": user, "needs_password_change": needs_password_change}
+
+
+class RootEnableBody(BaseModel):
+    password: str
+
+
+@router.get("/root-status")
+def get_root_status(user=Depends(get_current_user)):
+    return root_status()
+
+
+@router.post("/root-enable")
+def post_root_enable(body: RootEnableBody, user=Depends(get_current_user)):
+    if not enable_root(body.password):
+        raise HTTPException(status_code=401, detail="Incorrect server (sudo) password")
+    return root_status()
+
+
+@router.post("/root-disable")
+def post_root_disable(user=Depends(get_current_user)):
+    disable_root()
+    return root_status()
 
 
 @router.post("/change-password")

@@ -102,6 +102,64 @@ def _verify_token(token: str) -> Optional[dict]:
     return payload
 
 
+# --- Root elevation (Dashboard "Root Access") ----------------------------------
+# Single-admin panel: after the user proves knowledge of the OS/sudo password
+# (verified with `sudo -S -v`, which also caches sudo credentials for ~15 min),
+# the panel is "elevated" until the expiry below. Elevation unlocks a root
+# terminal shell and full-filesystem browsing in Files. Auto-expires.
+import subprocess as _subprocess
+import getpass as _getpass
+
+ROOT_TTL_SECONDS = 15 * 60
+_root_until = 0.0
+
+
+def is_root_elevated() -> bool:
+    return time.time() < _root_until
+
+
+def root_status() -> dict:
+    from datetime import datetime, timezone
+    elevated = is_root_elevated()
+    return {
+        "elevated": elevated,
+        "user": _getpass.getuser(),
+        "expires_at": datetime.fromtimestamp(_root_until, tz=timezone.utc).isoformat() if elevated else None,
+        "ttl_seconds": ROOT_TTL_SECONDS,
+    }
+
+
+def verify_sudo_password(password: str) -> bool:
+    if not password:
+        return False
+    try:
+        r = _subprocess.run(
+            ["sudo", "-S", "-p", "", "-v"],
+            input=password + "\n",
+            capture_output=True, text=True, timeout=20,
+        )
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def enable_root(password: str) -> bool:
+    global _root_until
+    if not verify_sudo_password(password):
+        return False
+    _root_until = time.time() + ROOT_TTL_SECONDS
+    return True
+
+
+def disable_root() -> None:
+    global _root_until
+    _root_until = 0.0
+    try:
+        _subprocess.run(["sudo", "-k"], capture_output=True, timeout=10)
+    except Exception:
+        pass
+
+
 def get_current_user(
     request: Request,
     creds: Optional[HTTPAuthorizationCredentials] = Depends(security),

@@ -263,6 +263,7 @@ function closeModal(e) {
 
 // ---------- Dashboard ----------
 async function loadDashboard() {
+  loadRootStatus();
   try {
     const s = await api('/api/system/stats');
     renderStats(s);
@@ -2478,27 +2479,115 @@ async function deleteFirewallRule(num) {
   }
 }
 
-// ---------- Terminal ----------
-function terminalUrl() {
-  const token = encodeURIComponent(state.token || '');
-  return `/static/terminal.html?token=${token}`;
+
+// ---------- Root Access (Dashboard) ----------
+async function loadRootStatus() {
+  try {
+    const s = await api('/api/auth/root-status');
+    renderRootStatus(s);
+    return s;
+  } catch (e) {
+    return null;
+  }
 }
 
-function loadTerminal() {
+function renderRootStatus(s) {
+  const txt = $('root-status-text');
+  const meta = $('root-status-meta');
+  const enBtn = $('root-enable-btn');
+  const disBtn = $('root-disable-btn');
+  if (!txt) return;
+  if (s.elevated) {
+    const when = s.expires_at ? new Date(s.expires_at).toLocaleTimeString() : '';
+    txt.innerHTML = '<span class="badge badge-red">ROOT ENABLED</span> <span style="margin-left:8px">Root terminal + full filesystem browsing are unlocked.</span>';
+    if (meta) meta.textContent = `Elevated as ${s.user || ''} until ${when} (auto-expires). Anything you do now can modify or delete any file on this server.`;
+    if (enBtn) enBtn.style.display = 'none';
+    if (disBtn) disBtn.style.display = '';
+  } else {
+    txt.innerHTML = '<span class="badge badge-gray">Disabled</span> <span style="margin-left:8px">Panel runs as a normal user. Enable root access with your server (sudo) password for a root shell + full filesystem.</span>';
+    if (meta) meta.textContent = 'Elevation lasts 15 minutes, then auto-disables. Only enable it when you actually need root.';
+    if (enBtn) enBtn.style.display = '';
+    if (disBtn) disBtn.style.display = 'none';
+  }
+}
+
+function openRootModal() {
+  showModal('Enable root access', `
+    <div class="notice notice-warn" style="margin-bottom:14px"><strong>Root power:</strong> after entering your <strong>server (sudo) password</strong> below, this panel session can open a root terminal and browse the entire filesystem for <strong>15 minutes</strong>. Only do this when you intend to make system-level changes.</div>
+    <label class="field"><span>Server (sudo) password</span><input type="password" id="root-password" autocomplete="current-password" placeholder="Your sudo password for this server" /></label>
+    <div id="root-error" class="form-error" style="display:none"></div>
+  `, `
+    <button class="btn btn-ghost" onclick="hideModal(true)">Cancel</button>
+    <button class="btn btn-primary" id="root-enable-submit" onclick="submitRootEnable()">Enable root access</button>
+  `);
+  setTimeout(() => { const el = $('root-password'); if (el) el.focus(); }, 50);
+}
+
+async function submitRootEnable() {
+  const err = $('root-error');
+  const btn = $('root-enable-submit');
+  if (err) err.style.display = 'none';
+  const password = $('root-password').value;
+  if (!password) { if (err) { err.textContent = 'Enter your server password.'; err.style.display = 'block'; } return; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Verifying…'; }
+  try {
+    const s = await api('/api/auth/root-enable', { method: 'POST', body: JSON.stringify({ password }) });
+    renderRootStatus(s);
+    toast('Root access enabled (15 minutes)', 'warn');
+    hideModal(true);
+    // If we're on the Terminal page, offer the root shell right away
+    if (state.page === 'terminal') loadTerminal('root');
+    if (state.page === 'files') initFiles();
+  } catch (e) {
+    if (err) { err.textContent = e.message; err.style.display = 'block'; }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Enable root access'; }
+  }
+}
+
+async function disableRoot() {
+  try {
+    const s = await api('/api/auth/root-disable', { method: 'POST' });
+    renderRootStatus(s);
+    toast('Root access disabled');
+    if (state.page === 'terminal') loadTerminal();
+    if (state.page === 'files') initFiles();
+  } catch (e) {
+    toast('Could not disable root access: ' + e.message, 'error');
+  }
+}
+
+// ---------- Terminal ----------
+function terminalUrl(mode) {
+  const token = encodeURIComponent(state.token || '');
+  return `/static/terminal.html?token=${token}` + (mode === 'root' ? '&mode=root' : '');
+}
+
+function loadTerminal(mode) {
   const frame = $('terminal-frame');
   if (!frame) return;
   if (!state.token) return;
-  frame.src = terminalUrl();
+  frame.src = terminalUrl(mode);
 }
 
-function reloadTerminal() {
+function reloadTerminal(mode) {
   const frame = $('terminal-frame');
   if (!frame) return;
-  frame.src = terminalUrl();
+  frame.src = terminalUrl(mode);
 }
 
-function openTerminalNewTab() {
-  window.open(terminalUrl(), '_blank');
+function openTerminalNewTab(mode) {
+  window.open(terminalUrl(mode), '_blank');
+}
+
+async function openRootTerminal() {
+  const s = await loadRootStatus();
+  if (s && s.elevated) {
+    loadTerminal('root');
+    toast('Root shell requested — you are # (uid=0)', 'warn');
+  } else {
+    openRootModal();
+  }
 }
 
 // ---------- Wire up ----------

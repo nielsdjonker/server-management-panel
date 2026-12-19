@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/style.css?v=25" />
+  <link rel="stylesheet" href="/static/css/style.css?v=26" />
 </head>
 <body>
   <div id="app">
@@ -153,6 +153,20 @@
                 <div class="stat-label">Uptime</div>
                 <div class="stat-value" id="stat-uptime">-</div>
                 <div class="stat-sub" id="stat-host">-</div>
+              </div>
+            </div>
+
+            <div class="panel" id="root-access-panel">
+              <div class="panel-body" style="display:flex; gap:16px; align-items:center; justify-content:space-between; flex-wrap:wrap;">
+                <div>
+                  <div style="font-weight:700; margin-bottom:4px;">🔑 Root Access <span class="muted" style="font-weight:400; font-size:12px;">(elevated “root power”)</span></div>
+                  <div class="muted" id="root-status-text">Checking…</div>
+                  <div class="muted" id="root-status-meta" style="font-size:12px;"></div>
+                </div>
+                <div class="row-actions">
+                  <button class="btn btn-primary" id="root-enable-btn" onclick="openRootModal()">Enable root access</button>
+                  <button class="btn btn-danger" id="root-disable-btn" onclick="disableRoot()" style="display:none;">Disable root access</button>
+                </div>
               </div>
             </div>
 
@@ -543,6 +557,7 @@
               </div>
               <div class="row-actions">
                 <button class="btn btn-secondary" onclick="openTerminalNewTab()">Open in new tab</button>
+                <button class="btn btn-secondary" id="btn-root-terminal" onclick="openRootTerminal()">Root terminal</button>
                 <button class="btn btn-primary" onclick="reloadTerminal()">Reconnect</button>
               </div>
             </div>
@@ -579,6 +594,6 @@
     <div id="toast-container" class="toast-container"></div>
   </div>
 
-  <script src="/static/js/app.js?v=25"></script>
+  <script src="/static/js/app.js?v=26"></script>
 </body>
 </html>

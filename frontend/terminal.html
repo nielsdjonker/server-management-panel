@@ -60,12 +60,13 @@
       const proto = location.protocol === 'https:' ? 'wss' : 'ws';
       const cols = term.cols;
       const rows = term.rows;
-      const url = `${proto}://${location.host}/api/terminal/ws?token=${encodeURIComponent(token)}&cols=${cols}&rows=${rows}`;
+      const mode = params.get('mode') || '';
+      const url = `${proto}://${location.host}/api/terminal/ws?token=${encodeURIComponent(token)}&cols=${cols}&rows=${rows}` + (mode === 'root' ? '&mode=root' : '');
       setStatus('Connecting...');
       ws = new WebSocket(url);
 
       ws.addEventListener('open', () => {
-        setStatus('Connected');
+        setStatus(mode === 'root' ? 'Connected (ROOT shell)' : 'Connected');
         fitAddon.fit();
         sendResize();
       });

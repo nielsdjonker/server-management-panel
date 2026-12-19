@@ -9,7 +9,7 @@ import signal
 
 from fastapi import APIRouter, WebSocket
 
-from ..auth import verify_token_string
+from ..auth import verify_token_string, is_root_elevated
 
 router = APIRouter(prefix="/api/terminal", tags=["terminal"])
 
@@ -19,10 +19,14 @@ def _set_winsize(fd, rows: int, cols: int):
 
 
 @router.websocket("/ws")
-async def terminal_ws(websocket: WebSocket, token: str = "", cols: int = 120, rows: int = 30):
+async def terminal_ws(websocket: WebSocket, token: str = "", cols: int = 120, rows: int = 30, mode: str = ""):
     payload = verify_token_string(token)
     if not payload or not payload.get("sub"):
         await websocket.close(code=4401)
+        return
+    want_root = (mode or "").lower() == "root"
+    if want_root and not is_root_elevated():
+        await websocket.close(code=4403)
         return
 
     await websocket.accept()
@@ -52,22 +56,36 @@ async def terminal_ws(websocket: WebSocket, token: str = "", cols: int = 120, ro
         # Child process
         try:
             os.close(master_fd)
-            os.setsid()
-            try:
-                fcntl.ioctl(slave_fd, termios.TIOCSCTTY, 0)
-            except Exception:
-                pass
             os.dup2(slave_fd, 0)
             os.dup2(slave_fd, 1)
             os.dup2(slave_fd, 2)
             if slave_fd > 2:
                 os.close(slave_fd)
-            cwd = env.get("HOME", "/home/voidserver")
-            try:
-                os.chdir(cwd)
-            except Exception:
-                os.chdir("/")
-            os.execvpe("/bin/bash", ["/bin/bash", "-l"], env)
+            if want_root:
+                # sudo tickets are per-session: root-enable cached credentials
+                # in THIS (uvicorn) session, so sudo must run before setsid().
+                # The root helper then does setsid+ctty and execs the shell.
+                helper = (
+                    "import os, fcntl, termios\n"
+                    "os.setsid()\n"
+                    "try:\n fcntl.ioctl(0, termios.TIOCSCTTY, 0)\nexcept Exception:\n pass\n"
+                    "os.chdir('/root')\n"
+                    "_e=dict(os.environ); _e.update(HOME='/root', USER='root', LOGNAME='root', SHELL='/bin/bash')\n"
+                    "os.execvpe('/bin/bash', ['/bin/bash','-l'], _e)\n"
+                )
+                os.execvpe("/usr/bin/sudo", ["/usr/bin/sudo", "-n", "/usr/bin/python3", "-c", helper], env)
+            else:
+                os.setsid()
+                try:
+                    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+                except Exception:
+                    pass
+                cwd = env.get("HOME", "/home/voidserver")
+                try:
+                    os.chdir(cwd)
+                except Exception:
+                    os.chdir("/")
+                os.execvpe("/bin/bash", ["/bin/bash", "-l"], env)
         except Exception:
             os._exit(1)
 
