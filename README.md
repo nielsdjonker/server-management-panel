@@ -76,9 +76,11 @@ on, so a refresh or reopen returns you to the same place.
 
 ### Apps (containerized websites & game servers + Docker containers)
 The **Apps** page merges the old Apps & Game Servers and Docker pages:
-template apps on top, plain Docker containers as tiles below it (same
-card layout + actions: start/restart/stop/logs/edit/template/remove),
-then the Docker images table. `install.sh`/old `docker` bookmarks
+template apps and plain Docker containers merged into **one tile list**
+(containers owned by a template app are not duplicated; the backend
+now reports each app's container names for this) with a
+Websites/Game servers/Docker containers filter, then the Docker
+images table. `install.sh`/old `docker` bookmarks
 redirect to Apps automatically.
 One-click templates — each app gets its own folder under
 `data/apps/<name>/` with an editable `docker-compose.yml`:

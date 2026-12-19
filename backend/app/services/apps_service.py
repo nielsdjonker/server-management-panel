@@ -72,8 +72,11 @@ def list_apps():
             continue
         meta["name"] = p.name
         meta["dir"] = str(p)
-        # status
+        # status + the docker container names this app owns (used by the
+        # panel UI to merge apps + plain containers into one list
+        # without showing an app's containers twice)
         meta["status"] = _status(p)
+        meta["containers"] = _container_names(p)
         apps.append(meta)
     return apps
 
@@ -119,6 +122,31 @@ def _status(app_dir: Path):
         return "unknown"
 
 
+def _container_names(app_dir: Path):
+    """Container names belonging to this app's compose project ([] if none)."""
+    compose = app_dir / "docker-compose.yml"
+    if not compose.exists():
+        return []
+    try:
+        r = _docker_compose(["ps", "-a", "--format", "json"], cwd=str(app_dir), timeout=30, check=False)
+        if r.returncode != 0 or not (r.stdout or "").strip():
+            return []
+        out = r.stdout.strip()
+        items = json.loads(out) if out.startswith("[") else [json.loads(line) for line in out.splitlines() if line.strip()]
+        names = []
+        for it in items:
+            for key in ("Name", "Names", "name"):
+                v = it.get(key)
+                if v:
+                    if isinstance(v, list):
+                        names.extend(str(x).lstrip("/") for x in v)
+                    else:
+                        names.append(str(v).lstrip("/"))
+                    break
+        return names
+    except Exception:
+        return []
+
 def get_app(name: str):
     p = _app_dir(name)
     meta_path = p / "app.json"
@@ -128,6 +156,7 @@ def get_app(name: str):
     meta["name"] = p.name
     meta["dir"] = str(p)
     meta["status"] = _status(p)
+    meta["containers"] = _container_names(p)
     compose = p / "docker-compose.yml"
     meta["compose"] = compose.read_text() if compose.exists() else ""
     # list files

@@ -411,21 +411,45 @@ async function loadApps() {
   }
 }
 
+function managedContainerNames(apps) {
+  const names = new Set();
+  (apps || []).forEach(a => {
+    (a.containers || []).forEach(n => names.add(n));
+    // Fallback for older API responses: conventional container names.
+    if (a.name) { names.add('app-' + a.name); names.add('game-' + a.name); }
+  });
+  return names;
+}
+
 function renderApps() {
   const grid = $('apps-grid');
+  if (!grid) return;
   const filter = state.appsFilter;
-  const items = state.apps.filter(a => filter === 'all' ? true : a.kind === filter);
+  const apps = state.apps || [];
+  const managed = managedContainerNames(apps);
+  const plainContainers = (state.containers || []).filter(c => c.name && !managed.has(c.name));
+
+  const items = [];
+  if (filter === 'all' || filter === 'website' || filter === 'game') {
+    apps.filter(a => filter === 'all' ? true : a.kind === filter)
+        .forEach(a => items.push({ type: 'app', app: a }));
+  }
+  if (filter === 'all' || filter === 'docker') {
+    plainContainers.forEach(c => items.push({ type: 'container', container: c }));
+  }
+
   if (!items.length) {
+    const what = filter === 'game' ? 'game server' : filter === 'website' ? 'website' : filter === 'docker' ? 'plain Docker container' : 'app or container';
     grid.innerHTML = `
       <div class="empty-state" id="apps-empty">
         <div class="empty-icon">▣</div>
-        <h3>${filter === 'all' ? 'No apps yet' : `No ${filter === 'game' ? 'game servers' : 'websites'} yet`}</h3>
-        <p class="muted">Create a ${filter === 'game' ? 'game server' : filter === 'website' ? 'website' : 'website or a game server'} to get started. It will be containerized automatically.</p>
+        <h3>No ${what}s yet</h3>
+        <p class="muted">Create a ${what} to get started — it will be containerized automatically. Plain containers (docker run) show up here too.</p>
         <button class="btn btn-primary" onclick="openCreateAppModal()">Create app</button>
       </div>`;
     return;
   }
-  grid.innerHTML = items.map(app => appCard(app)).join('');
+  grid.innerHTML = items.map(item => item.type === 'app' ? appCard(item.app) : containerCard(item.container)).join('');
 }
 
 function appStatusBadge(status) {
@@ -438,6 +462,38 @@ function appStatusBadge(status) {
   };
   const [cls, label] = map[status] || ['badge-gray', status || 'Unknown'];
   return `<span class="badge ${cls}"><span class="status-dot ${esc(status)}"></span>${label}</span>`;
+}
+
+function containerCard(c) {
+  const icon = (c.name || 'C').slice(0, 1).toUpperCase();
+  return `
+    <div class="app-card">
+      <div class="app-card-top">
+        <div class="app-card-title">
+          <div class="app-icon">${esc(icon)}</div>
+          <div>
+            <h4>${esc(c.name || '-')}</h4>
+            <div class="app-meta mono" style="font-size:11px">${esc((c.id || '').slice(0, 12))} · Docker container</div>
+          </div>
+        </div>
+        ${containerStateBadge(c.state)}
+      </div>
+      <div class="app-card-desc">${esc(c.status || '')}</div>
+      <div class="app-card-info">
+        <span>Image: <span class="mono">${esc(c.image || '-')}</span></span>
+        <span>Ports: <span class="mono">${esc(c.ports || '-')}</span></span>
+      </div>
+      <div class="app-card-actions">
+        <button class="btn btn-small btn-secondary" onclick="containerAction('${esc(c.name)}','start')">Start</button>
+        <button class="btn btn-small btn-ghost" onclick="containerAction('${esc(c.name)}','restart')">Restart</button>
+        <button class="btn btn-small btn-ghost" onclick="containerAction('${esc(c.name)}','stop')">Stop</button>
+        <button class="btn btn-small btn-ghost" onclick="showContainerLogs('${esc(c.name)}')">Logs</button>
+        <button class="btn btn-small btn-secondary" onclick="openEditContainer('${esc(c.name)}')">Edit</button>
+        <button class="btn btn-small btn-ghost" onclick="saveContainerAsTemplate('${esc(c.name)}')">Template</button>
+        <button class="btn btn-small btn-danger" onclick="containerAction('${esc(c.name)}','remove')">Remove</button>
+      </div>
+    </div>
+  `;
 }
 
 function appCard(app) {
@@ -830,7 +886,7 @@ async function loadDocker() {
     const info = await api('/api/docker/info');
     if (!info.available) {
       $('docker-unavailable').style.display = 'block';
-      renderContainers([]);
+      renderApps();
       renderImages([]);
       $('docker-containers-sub').textContent = 'Docker not available';
       return;
@@ -844,9 +900,9 @@ async function loadDocker() {
   try {
     const c = await api('/api/docker/containers?all=true');
     state.containers = c.containers || [];
-    renderContainers(state.containers);
+    renderApps();
   } catch (e) {
-    renderContainers([]);
+    renderApps();
   }
   try {
     const i = await api('/api/docker/images');
@@ -865,51 +921,6 @@ function containerStateBadge(stateStr) {
   if (s === 'created') return '<span class="badge badge-blue">Created</span>';
   if (s === 'restarting') return '<span class="badge badge-yellow">Restarting</span>';
   return `<span class="badge badge-gray">${esc(stateStr || 'unknown')}</span>`;
-}
-
-function renderContainers(containers) {
-  const grid = $('containers-grid');
-  if (!grid) return;
-  if (!containers.length) {
-    grid.innerHTML = `
-      <div class="empty-state">
-        <div class="empty-icon">▣</div>
-        <h3>No containers found</h3>
-        <p class="muted">Run a container with “+ Run container” above, or create an app from a template.</p>
-        <button class="btn btn-primary" onclick="openRunContainerModal()">+ Run container</button>
-      </div>`;
-    return;
-  }
-  grid.innerHTML = containers.map(c => {
-    const icon = (c.name || 'C').slice(0, 1).toUpperCase();
-    return `
-    <div class="app-card">
-      <div class="app-card-top">
-        <div class="app-card-title">
-          <div class="app-icon">${esc(icon)}</div>
-          <div>
-            <h4>${esc(c.name || '-')}</h4>
-            <div class="app-meta mono" style="font-size:11px">${esc((c.id || '').slice(0, 12))}</div>
-          </div>
-        </div>
-        ${containerStateBadge(c.state)}
-      </div>
-      <div class="app-card-desc">${esc(c.status || '')}</div>
-      <div class="app-card-info">
-        <span>Image: <span class="mono">${esc(c.image || '-')}</span></span>
-        <span>Ports: <span class="mono">${esc(c.ports || '-')}</span></span>
-      </div>
-      <div class="app-card-actions">
-        <button class="btn btn-small btn-secondary" onclick="containerAction('${esc(c.name)}','start')">Start</button>
-        <button class="btn btn-small btn-ghost" onclick="containerAction('${esc(c.name)}','restart')">Restart</button>
-        <button class="btn btn-small btn-ghost" onclick="containerAction('${esc(c.name)}','stop')">Stop</button>
-        <button class="btn btn-small btn-ghost" onclick="showContainerLogs('${esc(c.name)}')">Logs</button>
-        <button class="btn btn-small btn-secondary" onclick="openEditContainer('${esc(c.name)}')">Edit</button>
-        <button class="btn btn-small btn-ghost" onclick="saveContainerAsTemplate('${esc(c.name)}')">Template</button>
-        <button class="btn btn-small btn-danger" onclick="containerAction('${esc(c.name)}','remove')">Remove</button>
-      </div>
-    </div>`;
-  }).join('');
 }
 
 function renderImages(images) {

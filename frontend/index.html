@@ -268,10 +268,13 @@
           <section id="page-apps" class="page">
             <div class="page-header-row">
               <div>
-                <p class="muted">Websites, game servers and Docker containers in one place. Apps run from templates above; plain containers are tiled below, just like apps.</p>
+                <p class="muted">Websites, game servers and Docker containers in one place. Template apps and plain Docker containers share one tile list (an app's own containers are not shown twice); images are listed below.</p>
               </div>
               <div class="row-actions">
+                <button class="btn btn-ghost" onclick="loadApps(); loadDocker()">Refresh</button>
                 <button class="btn btn-secondary" onclick="openImportComposeModal()">Import compose .yml</button>
+                <button class="btn btn-secondary" onclick="applyFirewallExisting(this)">Open container ports in firewall</button>
+                <button class="btn btn-secondary" onclick="openRunContainerModal()">+ Run container</button>
                 <button class="btn btn-primary" onclick="openCreateAppModal()">+ New app</button>
               </div>
             </div>
@@ -280,7 +283,14 @@
               <button class="tab active" data-app-tab="all">All</button>
               <button class="tab" data-app-tab="website">Websites</button>
               <button class="tab" data-app-tab="game">Game servers</button>
+              <button class="tab" data-app-tab="docker">Docker containers</button>
             </div>
+
+            <div id="docker-unavailable" class="notice notice-warn" style="display:none; margin-bottom:12px">
+              <strong>Docker is not available.</strong> Install Docker and make sure your user has permission to use it. See the setup instructions in the README.
+            </div>
+            <div id="firewall-status-text" class="muted" style="margin:0 0 10px; font-size:12px;"></div>
+            <div id="docker-containers-sub" class="muted" style="margin:0 0 10px; font-size:12px"></div>
 
             <div id="apps-grid" class="cards-grid">
               <div class="empty-state" id="apps-empty">
@@ -291,40 +301,6 @@
               </div>
             </div>
           
-            <div class="page-header-row" style="margin-top:28px">
-              <div>
-                <h3 style="margin:0">Docker containers</h3>
-                <p class="muted">Plain containers on this host — tiles work just like apps above. Images are listed below.</p>
-              </div>
-              <div class="row-actions">
-                <button class="btn btn-ghost" onclick="loadDocker()">Refresh</button>
-                <button class="btn btn-secondary" onclick="applyFirewallExisting(this)">Open container ports in firewall</button>
-                <button class="btn btn-primary" onclick="openRunContainerModal()">+ Run container</button>
-              </div>
-            </div>
-            <div id="firewall-status-text" class="muted" style="margin:-6px 0 14px; font-size:12px;"></div>
-
-            <div id="docker-unavailable" class="notice notice-warn" style="display:none">
-              <strong>Docker is not available.</strong> Install Docker and make sure your user has permission to use it. See the setup instructions in the README.
-            </div>
-
-            <div class="panel">
-              <div class="panel-header">
-                <div>
-                  <h3>Containers</h3>
-                  <p class="muted" id="docker-containers-sub">-</p>
-                </div>
-                <div class="row-actions">
-                  <button class="btn btn-ghost btn-small" onclick="dockerPrune()">Prune unused</button>
-                </div>
-              </div>
-              <div class="panel-body">
-                <div id="containers-grid" class="cards-grid">
-                  <div class="empty-state"><div class="empty-icon">▣</div><h3>Loading containers…</h3></div>
-                </div>
-              </div>
-            </div>
-
             <div class="panel">
               <div class="panel-header">
                 <div>
@@ -334,6 +310,7 @@
                 <div class="row-actions">
                   <input type="text" id="pull-image-input" class="input-inline" placeholder="nginx:latest" />
                   <button class="btn btn-secondary btn-small" onclick="pullImage()">Pull image</button>
+                  <button class="btn btn-ghost btn-small" onclick="dockerPrune()">Prune unused</button>
                 </div>
               </div>
               <div class="panel-body table-wrap">
@@ -764,6 +741,6 @@
     <div id="toast-container" class="toast-container"></div>
   </div>
 
-  <script src="/static/js/app.js?v=35"></script>
+  <script src="/static/js/app.js?v=36"></script>
 </body>
 </html>
