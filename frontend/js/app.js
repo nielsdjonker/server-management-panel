@@ -703,17 +703,17 @@ async function openCreateAppModal() {
       <div class="tabs" style="margin-bottom:0">
         <button type="button" class="tab active" id="create-kind-website" onclick="setCreateKind('website')">Website</button>
         <button type="button" class="tab" id="create-kind-game" onclick="setCreateKind('game')">Game server</button>
-        <button type="button" class="tab" id="create-kind-import" onclick="setCreateKind('import')">Import compose .yml</button>
+        <button type="button" class="tab" id="create-kind-import" onclick="setCreateKind('import')">compose.yml</button>
       </div>
     </div>
     <div id="template-section-import" style="display:none">
       <p class="muted" style="margin-top:0">Paste a <code>docker-compose.yml</code>, upload one from this device, or load one already on the server. It becomes a managed app like any other (name/description above are reused; host port comes from the compose file).</p>
       <div class="field">
-        <span>docker-compose.yml / .yaml</span>
+        <span>compose.yml</span>
         <textarea id="import-compose" class="code-editor" style="min-height:240px" placeholder="services:&#10;  web:&#10;    image: nginx:latest&#10;    ports:&#10;      - &quot;8080:80&quot;"></textarea>
       </div>
       <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-bottom:10px;">
-        <label class="btn btn-secondary" style="cursor:pointer">Upload .yml from this device
+        <label class="btn btn-secondary" style="cursor:pointer">Upload compose.yml from this device
           <input type="file" id="import-file-input" accept=".yml,.yaml,text/yaml,application/yaml" style="display:none" onchange="onComposeFileChosen(this)" />
         </label>
         <span class="muted" id="import-file-name" style="font-size:12px;"></span>
