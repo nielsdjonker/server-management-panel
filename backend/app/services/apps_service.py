@@ -721,21 +721,6 @@ CMD ["npm", "start"]
 """
         return compose, files
 
-    if template == "portainer":
-        files["README.txt"] = "Portainer CE (Docker management UI). First user created on first visit. Uses the host Docker socket (read/write — treat like admin access).\n"
-        compose = f"""services:
-  app:
-    image: portainer/portainer-ce:latest
-    container_name: app-{name}
-    ports:
-      - "{port}:9000"
-    volumes:
-      - ./data:/data
-      - /var/run/docker.sock:/var/run/docker.sock
-    restart: unless-stopped
-"""
-        return compose, files
-
     if template == "watchtower":
         files["README.txt"] = "Watchtower: automatically updates running containers daily (cleanup removes old images). It can restart containers if an update breaks them — check logs after the first runs.\n"
         compose = f"""services:
@@ -1225,7 +1210,6 @@ def list_templates():
         {"id": "mealie", "kind": "website", "name": "Mealie (recipes)", "description": "Recipe manager and meal planner. Default first login: change.me@example.com / changeme (change it!)."},
         {"id": "syncthing", "kind": "website", "name": "Syncthing (file sync)", "description": "Peer-to-peer file sync between your devices; web UI on the app port, set a GUI password."},
         {"id": "adguard-home", "kind": "docker", "name": "AdGuard Home (DNS filtering)", "description": "Network-wide ad/tracker blocking DNS. Web UI on the app port; DNS published on host port 53 (tcp+udp)."},
-        {"id": "portainer", "kind": "docker", "name": "Portainer CE (Docker UI)", "description": "Web UI to manage Docker containers/images/networks/stacks via the host Docker socket."},
         {"id": "watchtower", "kind": "docker", "name": "Watchtower (auto-updates)", "description": "Automatically updates running containers daily and cleans old images. No web UI."},
         {"id": "satisfactory", "kind": "game", "name": "Satisfactory", "description": "Satisfactory dedicated server (wolveix image). ~8 GB first download; 8-16 GB RAM recommended."},
         {"id": "rust", "kind": "game", "name": "Rust", "description": "Rust dedicated server (didstopia image, installs on startup). RCON password generated into the compose file; game/query/RCON ports are app port/+1/+2."},

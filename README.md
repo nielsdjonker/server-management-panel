@@ -96,7 +96,7 @@ One-click templates — each app gets its own folder under
   Factorio, Counter-Strike 2, Satisfactory, Rust, Terraria,
   generic SteamCMD
 - **Docker / infrastructure:** Traefik Proxy, Samba file server,
-  AdGuard Home (DNS), Portainer CE, Watchtower (auto-updates)
+  AdGuard Home (DNS), Watchtower (auto-updates)
 - **Import compose:** paste a `docker-compose.yml`, upload a `.yml` from your
   device, or load one from a path on the server — validated, optionally
   auto-started. Published host port is detected automatically.
