@@ -765,6 +765,13 @@ function setCreateKind(kind) {
   $('template-section-import').style.display = kind === 'import' ? 'block' : 'none';
   const pf = $('new-app-port-field'); if (pf) pf.style.display = kind === 'import' ? 'none' : '';
   const btn = $('create-app-btn'); if (btn) btn.textContent = kind === 'import' ? 'Import & create app' : 'Create app';
+  // Extra per-template fields belong to the previously selected preset —
+  // clear them (and the selection) on every tab switch so e.g. Rust's
+  // RCON field doesn't linger on the compose.yml/Docker tabs. Selecting
+  // a template in the new tab below re-renders its own extras, if any.
+  selectedTemplate = null;
+  const extra = $('create-extra-fields'); if (extra) extra.innerHTML = '';
+  document.querySelectorAll('.template-option.selected').forEach(o => o.classList.remove('selected'));
   if (kind === 'import') return;
   // select first of kind
   const first = document.querySelector(`#template-section-${kind} .template-option`);
