@@ -3,6 +3,10 @@
 A self-hosted web panel for managing a home/office Linux server (Ubuntu Server)
 from a browser: websites & game servers, Docker containers, KVM virtual
 machines, files, terminal, services, and the host firewall — in one place.
+The layout follows TrueNAS: a full-width dark top toolbar (brand, page
+title, host status), a collapsible dark left menu (hamburger button in
+the toolbar toggles icons-only mode on desktop), flat slate cards/tables
+and the TrueNAS blue accent, Inter typeface.
 
 **Default login:** `admin` / `admin` — you will be forced to change it on first
 login. Runs at `http://<server-ip>:8443`. Everything (panel, Docker, libvirt)

@@ -3268,7 +3268,10 @@ document.addEventListener('DOMContentLoaded', () => {
   $('login-form').addEventListener('submit', handleLogin);
   $('logout-btn').addEventListener('click', () => handleLogout(false));
   $('refresh-dashboard').addEventListener('click', loadDashboard);
-  $('mobile-menu-btn').addEventListener('click', () => { const sb = $('sidebar'); if (sb) sb.classList.toggle('open'); });
+  $('mobile-menu-btn').addEventListener('click', () => {
+    if (window.innerWidth <= 980) { const sb = $('sidebar'); if (sb) sb.classList.toggle('open'); }
+    else { const sh = $('shell'); if (sh) sh.classList.toggle('collapsed'); }
+  });
 
   document.querySelectorAll('.nav-item[data-page]').forEach(btn => {
     btn.addEventListener('click', () => navigate(btn.dataset.page));
