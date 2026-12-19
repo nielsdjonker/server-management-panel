@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  Server Management Pannel V2  (SMPV2) - Installer
+#  Server Management Panel v1.0 (SMP) - Installer
 # -----------------------------------------------------------------------------
 #  Installs everything the panel needs on a clean Ubuntu Server and starts it:
 #    * Python virtualenv + panel dependencies (FastAPI/Uvicorn)
@@ -21,7 +21,7 @@
 # =============================================================================
 set -euo pipefail
 
-PANEL_NAME="Server Management Pannel V2 (SMPV2)"
+PANEL_NAME="Server Management Panel v1.0 (SMP)"
 PANEL_PORT="${PANEL_PORT:-8443}"
 PANEL_HOST="${PANEL_HOST:-0.0.0.0}"
 # Who the panel service should run as: the user who invoked sudo, else $USER
@@ -36,7 +36,7 @@ SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURC
 SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
 SERVICE_NAME="server-panel"
 
-log()  { printf '\n\033[1;34m== SMPV2 ==\033[0m [+%s] %s\n' "$(fmt_duration $(( SECONDS - START_TS )))" "$*"; }
+log()  { printf '\n\033[1;34m== SMP v1.0 ==\033[0m [+%s] %s\n' "$(fmt_duration $(( SECONDS - START_TS )))" "$*"; }
 warn() { printf '\033[1;33m[warn]\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31m[error]\033[0m %s\n' "$*" >&2; exit 1; }
 
@@ -117,7 +117,7 @@ find_panel_dir() {
     is_panel_root "$d" || die "--panel-dir '$d' does not look like a panel folder (needs requirements.txt + backend/app/main.py)."
     PANEL_DIR="$d"; return 0
   fi
-  # 1) script dir + ancestors (script may sit in any subfolder, e.g. SMPV2/)
+  # 1) script dir + ancestors (script may sit in any subfolder, e.g. SMP/)
   local d="$SCRIPT_DIR" _i
   for _i in 1 2 3 4 5; do
     if is_panel_root "$d"; then PANEL_DIR="$d"; return 0; fi
@@ -247,7 +247,7 @@ progress "Restricted sudo rules"
 log "Installing restricted sudo rules for the panel user..."
 SUDOERS_TMP="$(mktemp)"
 cat > "$SUDOERS_TMP" <<EOF
-# SMPV2 panel: only the exact commands the panel itself runs as root.
+# SMP panel: only the exact commands the panel itself runs as root.
 $PANEL_USER ALL=(root) NOPASSWD: /usr/bin/systemctl start *, /usr/bin/systemctl stop *, /usr/bin/systemctl restart *, /usr/bin/systemctl enable *, /usr/bin/systemctl disable *, /usr/bin/systemctl is-active *, /usr/bin/systemctl daemon-reload, /usr/bin/virt-install *, /usr/bin/cp *, /usr/bin/chown *, /usr/bin/mkdir *, /usr/bin/chmod *, /usr/bin/install *, /usr/bin/qemu-img *, /usr/sbin/ufw *, /usr/bin/test *, /usr/bin/find *, /usr/bin/rm *, /usr/bin/systemctl reboot, /usr/bin/systemctl poweroff
 EOF
 run_root install -m 440 "$SUDOERS_TMP" /etc/sudoers.d/server-panel
@@ -301,7 +301,7 @@ log "Installing systemd service ($SERVICE_NAME)..."
 UNIT_TMP="$(mktemp)"
 cat > "$UNIT_TMP" <<EOF
 [Unit]
-Description=Server Management Pannel V2 (SMPV2)
+Description=Server Management Panel v1.0 (SMP)
 After=network.target docker.service libvirtd.service
 Wants=docker.service libvirtd.service
 

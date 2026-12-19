@@ -1,4 +1,6 @@
-# Server Management Pannel V0.0.1 (SMP)
+# Server Management Panel v1.0 (SMP)
+
+![release](https://img.shields.io/github/v/release/nielsdjonker/server-management-panel) ![license](https://img.shields.io/github/license/nielsdjonker/server-management-panel)
 
 A self-hosted web panel for managing a home/office Linux server (Ubuntu Server)
 from a browser: websites & game servers, Docker containers, KVM virtual
@@ -9,8 +11,10 @@ the toolbar toggles icons-only mode on desktop), flat slate cards/tables
 and the TrueNAS blue accent, Inter typeface.
 
 **Default login:** `admin` / `admin` — you will be forced to change it on first
-login. Runs at `http://<server-ip>:8443`. Everything (panel, Docker, libvirt)
-is enabled as systemd services, so it all comes back on its own after a reboot.
+login. Runs at `http://<server-ip>:8443` (changeable later on the Settings
+page). Everything (panel, Docker, libvirt) is enabled as systemd services,
+so it all comes back on its own after a reboot. Works on desktop and phone
+(responsive TrueNAS-style layout).
 
 ---
 
@@ -49,13 +53,25 @@ preserve `data/` (and `.venv`).
 
 ---
 
-### Install from the private git repo (recommended for new servers)
+## Versions & releases
+
+Releases are tagged in git and published as GitHub Releases:
+<https://github.com/nielsdjonker/server-management-panel/releases>.
+Versioning is semantic from **v1.0** onwards (the `v0.1.x` tags are
+the pre-1.0 development history). To update an existing install:
+`cd ~/server-panel && git pull && sudo ./install.sh --skip-apt`
+(or `sudo ./install.sh --update`). To roll back, check out an older tag —
+see *Rolling back an update* under Proxy.
+
+### Install from GitHub (recommended for new servers)
 
 ```bash
-git clone git@github.com:<your-user>/server-management-panel.git ~/server-panel
+git clone https://github.com/nielsdjonker/server-management-panel.git ~/server-panel
 cd ~/server-panel
 sudo ./install.sh
 ```
+
+Releases are tagged on GitHub (`v1.0`, …) — see *Versions & releases* below.
 
 Updates on an installed server:
 
@@ -70,9 +86,14 @@ committed — a fresh clone starts with a clean `admin`/`admin` login.
 ## Features
 
 ### Dashboard
-Live CPU / memory / disk / uptime / load, host details, top processes.
-Auto-refreshes. Your browser remembers which page (and Files folder) you were
-on, so a refresh or reopen returns you to the same place.
+Live CPU / memory / disk / uptime / load, host details, top processes, a
+**24-hour history chart** (CPU/memory/disk sampled every minute), and
+**Root Access**: enter your sudo password to elevate the panel session
+for 15 minutes (root terminal + full-filesystem browsing in Files;
+auto-expires, in-memory only). Auto-refreshes on every page (host status
+pill in the top bar included). Your browser remembers which page (and
+Files folder) you were on, so a refresh or reopen returns you to the
+same place.
 
 ### Apps (containerized websites & game servers + Docker containers)
 The **Apps** page merges the old Apps & Game Servers and Docker pages:
@@ -103,6 +124,8 @@ One-click templates — each app gets its own folder under
 
 Manage: start/stop/restart, logs, edit compose (Save & restart), edit app
 files in-place or via **Open in Files**, delete (containers + app folder).
+The Manage popup also edits the tile's **display name**, **description**
+and **type** (Website/Game server/Docker container).
 
 > Connecting to a game server: use `<server-LAN-IP>:<host port from the app>`
 > (e.g. Minecraft preset uses host `25566` → container `25565`). The internal
@@ -118,8 +141,8 @@ button per tile:
 - *Compose containers*: edit the actual compose file, save & restart
 - Mounts list with **Open in Files** — bind-mounted folders (e.g. Homey's
   data) are browsable/editable in the Files tab
-- Images: pull/remove; **Run container** with presets (nginx/hello-world/ubuntu)
-  and clear errors (bad image, port in use, name taken)
+- Images: pull/remove, prune unused; clear errors on failures
+  (bad image, port in use, name taken)
 - Prune unused Docker data
 
 ### Virtual Machines (KVM/libvirt)
@@ -144,6 +167,9 @@ button per tile:
 - **Delete:** stops the VM, removes the definition, and cleans up its pool
   disk files. Original ISO/image files in your home folder and shared staged
   ISOs are kept.
+- **Templates & clones:** shut a VM down → **Template** on its tile saves a
+  full-copy disk template; *Use template* in Create VM clones it (template
+  untouched). Containers/apps can likewise be saved as reusable templates.
 - **Tiles:** VMs are shown as cards like apps/containers (state badge,
   vCPUs/memory/autostart, all actions on the tile).
 - **Console:** in-browser VNC (noVNC is vendored locally — no CDN needed on
@@ -162,8 +188,9 @@ Everything you set once and then forget lives on the **Settings** page:
   only hinted, e.g. `n***@pm.me` / `…73df`); leave them blank to keep the
   saved value, type a new one to replace it.
 
+Systemd **services** management also lives at the bottom of this page.
 Day-to-day operations stay on their own pages (Proxy *hosts* on the Proxy
-page, containers on Apps/Docker, …).
+page, containers on Apps, …).
 
 #### Changing the panel port
 
@@ -261,6 +288,19 @@ in `~/backups/` (root-owned container cert dirs: use
 `docker cp <container>:/data …` if plain `tar` gets permission-denied),
 then extract over the folder and `sudo ./install.sh --skip-apt`.
 
+### Schedules
+Scheduled restarts on a server-side scheduler (survives reboots): host
+reboot, containers, apps or VMs, by weekday + time, enable/disable and
+**Run now**, with the last-run result shown.
+
+### Servers (multi-server)
+Register other servers running this panel and manage them from one
+window: a server can become a **master** (Settings on that box: generate
+a pairing token), register workers by URL + token, then switch servers
+from the top-bar selector — the master proxies API calls to the worker
+(workers also remain fully usable standalone). Terminal and VM console
+are not proxied; open that server's own panel for those.
+
 ### Files
 Browse/upload/download/edit/rename/delete within configured roots
 (default `/home,/srv,/var/www,/mnt`, `/tmp`, your home, and container
@@ -269,8 +309,9 @@ popup (drag & drop supported), **zip/unzip**, and folders with apostrophes
 work correctly.
 
 ### Terminal
-Interactive web shell (PTY over WebSocket, xterm.js) as the panel user, plus
-“open in new tab”.
+Interactive web shell (PTY over WebSocket, xterm.js) as the panel user,
+plus “open in new tab”. With Root Access elevated (Dashboard), a
+separate **root terminal** opens a genuine root shell.
 
 ### Services (on the Settings page, bottom)
 View systemd services; start/stop/restart (via restricted sudo rules).
@@ -340,9 +381,9 @@ sudo ufw status
   it's on NAT (`192.168.122.x`, no inbound route). Switch Edit → Network to
   **Macvtap — `<your NIC>`** (shut the VM down first), start it, and use the
   `192.168.2.x` address your routerassigns (DHCP list / reserve by guest MAC).
-- **Container creation fails:** error now says why (image pull, port in use,
-  name taken). Check the Docker tab fields; ports are `host:container`, one
-  per line.
+- **Container creation fails:** the error says why (image pull, port in
+  use, name taken). Check name/port/image in the New app popup (or the
+  compose file when importing).
 - **VM console won't connect:** VM must be running with VNC graphics; status
   line in the console header shows library/connection state. Hard-refresh
   (Ctrl+F5) after panel updates.
@@ -361,14 +402,14 @@ sudo ufw status
 - **Files folder missing:** it's outside the configured roots — bind-mount
   sources of running containers are auto-included.
 - **Stats/pages stale after an update:** hard-refresh once (assets are
-  version-bumped, e.g. `?v=21`).
+  version-bumped on every release).
 
 ## Project layout
 
 ```
 server-panel/
   install.sh          # one-command installer (auto-detects panel root)
-  README.md           # this file (V2)
+  README.md           # this file
   requirements.txt    # Python deps (FastAPI, Uvicorn, PyYAML, websockets)
   run.sh              # manual start without systemd
   backend/app/        # FastAPI backend (routers + services)
