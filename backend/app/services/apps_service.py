@@ -585,9 +585,10 @@ def app_action(name: str, action: str):
         text = (r.stdout or "") + (r.stderr or "")
         return {"ok": True, "logs": text[-200000:]}
     elif action == "delete":
-        # stop then remove dir
+        # stop then remove dir (sudo fallback for root-owned container data)
         _docker_compose(["down", "-v"], cwd=str(p), timeout=120, check=False)
-        shutil.rmtree(p)
+        from .files_service import _force_rm
+        _force_rm(p)
         return {"ok": True}
     else:
         raise ValueError("Invalid action")

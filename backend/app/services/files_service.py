@@ -145,15 +145,41 @@ def mkdir(path: str):
     return {"ok": True, "path": str(p)}
 
 
+def _force_rm(p: Path):
+    """Delete even root-owned/read-only trees (container bind-mount data is
+    often owned by root or a container uid). Falls back to sudo rm -rf;
+    the path has already been validated by _resolve/_app_dir callers."""
+    import subprocess
+    if p.is_dir() and not p.is_symlink():
+        try:
+            shutil.rmtree(p)
+            return
+        except PermissionError:
+            pass
+        except OSError:
+            try:
+                shutil.rmtree(p)
+                return
+            except Exception:
+                pass
+    else:
+        try:
+            p.unlink()
+            return
+        except PermissionError:
+            pass
+    r = subprocess.run(["sudo", "-n", "/usr/bin/rm", "-rf", "--", str(p)], capture_output=True, text=True, timeout=300)
+    if r.returncode != 0 or p.exists():
+        err = ((r.stderr or r.stdout) or "").strip()
+        raise PermissionError(err or f"Could not delete {p} (permission denied even via sudo)")
+
+
 def remove(path: str):
     p = _resolve(path)
     # safety: don't allow deleting root-level allowed dirs themselves
     if p in _allowed_roots():
         raise PermissionError("Refusing to delete an allowed root")
-    if p.is_dir():
-        shutil.rmtree(p)
-    else:
-        p.unlink()
+    _force_rm(p)
     return {"ok": True}
 
 
