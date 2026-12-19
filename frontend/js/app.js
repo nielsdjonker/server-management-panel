@@ -234,7 +234,7 @@ const pageMeta = {
   apps: { title: 'Apps & Game Servers', sub: 'Deploy and manage containerized websites and game servers' },
   docker: { title: 'Docker', sub: 'Containers and images on this host' },
   vms: { title: 'Virtual Machines', sub: 'KVM/libvirt virtual machines' },
-  proxy: { title: 'Proxy (domains)', sub: 'Caddy reverse proxy: domains/IPs → backends' },
+  proxy: { title: 'Proxy (domains)', sub: 'Caddy/Traefik reverse proxy: domains/IPs → backends' },
   files: { title: 'Files', sub: 'Browse and manage server files' },
   services: { title: 'Services', sub: 'Systemd services on this host' },
   firewall: { title: 'Firewall', sub: 'UFW host firewall rules and ports' },
@@ -1667,11 +1667,32 @@ async function loadProxy() {
     const modeText = b.mode === 'docker' ? `Docker app (${esc(b.container || 'caddy-proxy')})`
       : b.mode === 'native' ? `Native systemd service (${esc(b.service_state || 'unknown')})`
       : 'not running';
-    const cls = status.admin_reachable ? 'notice-info' : 'notice-warn';
-    $('proxy-status').className = 'notice ' + cls;
+    const selected = status.selected_backend || (status.settings && status.settings.backend) || 'caddy';
+    if ($('proxy-backend')) $('proxy-backend').value = selected;
+    if ($('proxy-acme-email') && document.activeElement !== $('proxy-acme-email'))
+      $('proxy-acme-email').value = (status.settings && status.settings.acme_email) || '';
+    if ($('proxy-wildcard') && document.activeElement !== $('proxy-wildcard'))
+      $('proxy-wildcard').value = (status.settings && status.settings.wildcard_domain) || '';
+    if ($('proxy-cf-token-hint') && status.settings)
+      $('proxy-cf-token-hint').textContent = status.settings.cloudflare_token_set
+        ? `Saved token (…${status.settings.cloudflare_token_hint.replace('…', '')}). Leave blank to keep it. Scoped token: Zone → DNS → Edit only.`
+        : 'Scoped token: Zone → DNS → Edit for your zone only. Stored server-side in data/proxy_settings.json (600), never shown again.';
+    let html;
+    if (selected === 'traefik') {
+      const t = status.traefik || {};
+      const tText = t.mode === 'docker' ? `running (container ${esc(t.container || 'traefik-proxy')})`
+        : t.mode === 'installed' ? `app installed but not running — start the <code>traefik-proxy</code> app, and STOP <code>caddy-proxy</code> first (both want 80/443)`
+        : 'not installed — create the <code>traefik-proxy</code> app (Apps page → Traefik Proxy template), stop <code>caddy-proxy</code>, then start it';
+      html = `<strong>Traefik selected:</strong> ${tText}` +
+        (status.settings && status.settings.cloudflare_token_set ? ' · Cloudflare DNS-01 token saved' : ' · no Cloudflare token yet (HTTP challenge fallback)') +
+        ` · config files are generated under <code>data/apps/traefik-proxy/</code>; the Caddy backend below stays available — switch back any time.`;
+    } else {
+      html = `<strong>Caddy:</strong> ${status.admin_reachable ? 'running' : 'not reachable'} via admin API (${esc(status.admin_api)}) · backend: ${modeText}` +
+        (status.admin_reachable ? '' : ' · Start the <code>caddy-proxy</code> app (Apps page) or the native <code>caddy</code> service, then Refresh.');
+    }
+    $('proxy-status').className = 'notice ' + (selected === 'traefik' || status.admin_reachable ? 'notice-info' : 'notice-warn');
     $('proxy-status').style.marginBottom = '14px';
-    $('proxy-status').innerHTML = `<strong>Caddy:</strong> ${status.admin_reachable ? 'running' : 'not reachable'} via admin API (${esc(status.admin_api)}) · backend: ${modeText}` +
-      (status.admin_reachable ? '' : ' · Start the <code>caddy-proxy</code> app (Apps page) or the native <code>caddy</code> service, then Refresh.');
+    $('proxy-status').innerHTML = html;
   }
   try {
     const data = await api('/api/proxy/hosts');
@@ -1679,6 +1700,26 @@ async function loadProxy() {
   } catch { _proxyHosts = []; }
   $('proxy-sub').textContent = _proxyHosts.length + ' host(s)';
   renderProxyHosts(_proxyHosts);
+}
+
+async function saveProxySettings(clearToken) {
+  const body = {
+    backend: $('proxy-backend').value,
+    acme_email: $('proxy-acme-email').value.trim(),
+    wildcard_domain: $('proxy-wildcard').value.trim(),
+  };
+  if (clearToken) body.clear_cloudflare_token = true;
+  else {
+    const tok = $('proxy-cf-token').value.trim();
+    if (tok) body.cloudflare_token = tok;
+  }
+  try {
+    const res = await api('/api/proxy/settings', { method: 'POST', body: JSON.stringify(body) });
+    $('proxy-cf-token').value = '';
+    toast('Proxy settings saved (' + body.backend + ')' + (res.applied ? ' — config applied' : ''), 'success');
+    if ((res.warnings || []).length) toast(res.warnings.join(' '), 'error');
+    loadProxy();
+  } catch (e) { toast('Failed: ' + e.message, 'error'); }
 }
 
 function renderProxyHosts(hosts) {
@@ -1758,7 +1799,7 @@ async function submitProxyHost(id) {
   try {
     const res = await api(id ? '/api/proxy/hosts/' + encodeURIComponent(id) + '/edit' : '/api/proxy/hosts',
       { method: 'POST', body: JSON.stringify(body) });
-    toast('Proxy host ' + (id ? 'updated' : 'created') + ' — Caddy reloaded', 'success');
+    toast('Proxy host ' + (id ? 'updated' : 'created') + ' — proxy reloaded', 'success');
     hideModal(true);
     loadProxy();
     if ((res.warnings || []).length) toast(res.warnings.join(' '), 'error');

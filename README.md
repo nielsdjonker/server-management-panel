@@ -127,6 +127,34 @@ button per container:
   the viewing device). VM must be running with VNC graphics.
 - Networks/storage-pool overview; OS-variant picker (osinfo-db)
 
+### Proxy (Caddy reverse proxy, or Traefik)
+
+> **Traefik alternative (v0.1.7+):** on the Proxy page you can switch the backend to
+> **Traefik** (`data/apps/traefik-proxy/`, template “Traefik Proxy” in Apps). The same
+> proxy hosts are generated into Traefik’s file-provider config
+> (`traefik.yml` + `dynamic/dynamic.yml`, hot-reloaded by file watch). Set your ACME
+> email, an optional Cloudflare API token (Zone:DNS:Edit for your zone only; stored in
+> `data/proxy_settings.json`, mode 600, never shown again) and an optional wildcard
+> domain to get Let's Encrypt DNS-01 certificates incl. `*.yourdomain.com` — no port 80
+> reachability needed. Traefik also watches Docker labels (`traefik.enable=true`, …)
+> for auto-discovery. Trade-offs vs Caddy: Traefik has **no internal CA**, so `internal`
+> hosts fall back to Let's Encrypt auto HTTPS (keep Caddy for LAN/IP names), and it
+> needs the Docker socket mounted. **Only one proxy may own 80/443** — stop
+> `caddy-proxy` before starting `traefik-proxy` and vice versa. Switching the backend
+> back to Caddy on the Proxy page is the rollback; your `proxy_hosts.json` is shared.
+
+### Rolling back an update
+
+Code: `git -C server-panel tag -l` (e.g. `pre-traefik-v0.1.6-backup`, `v0.1.6`), then
+`git checkout <tag> -- .` is **not** used — instead reset the checkout:
+`cd server-panel && git fetch --tags && git checkout <tag>` (or `git pull` to go
+forward again), then `sudo ./install.sh --skip-apt` to restart the service.
+Data (`data/`, incl. `proxy_hosts.json`, `admin.json`, app folders) is never touched
+by git — for a full data rollback keep tarball backups of `server-panel/` **and** the
+Caddy certs under `data/apps/caddy-proxy/{data,config}` (root-owned; use
+`docker cp caddy-proxy-app-1:/data …` if plain `tar` gets permission-denied), then
+extract over the folder and `sudo ./install.sh --skip-apt`.
+
 ### Proxy (Caddy reverse proxy)
 - **Proxy page:** map domains/IPs → backends (`host:port`) on ports 80/443 —
   a VM's LAN IP (e.g. Home Assistant), `127.0.0.1:<published port>` for

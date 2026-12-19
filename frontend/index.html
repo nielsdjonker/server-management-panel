@@ -421,7 +421,7 @@
           <section id="page-proxy" class="page">
             <div class="page-header-row">
               <div>
-                <p class="muted">Reverse proxy (Caddy) on ports 80/443: map domains or IPs to backends (VMs, containers, host services) with automatic HTTPS.</p>
+                <p class="muted">Reverse proxy on ports 80/443: map domains or IPs to backends (VMs, containers, host services) with automatic HTTPS. Backend: Caddy (default, internal LAN CA) or Traefik (Cloudflare DNS-01 + wildcard, Docker labels).</p>
               </div>
               <div class="row-actions">
                 <button class="btn btn-ghost" onclick="loadProxy()">Refresh</button>
@@ -429,7 +429,28 @@
               </div>
             </div>
 
-            <div id="proxy-status" class="notice notice-info" style="margin-bottom:14px">Loading Caddy status…</div>
+            <div id="proxy-status" class="notice notice-info" style="margin-bottom:14px">Loading proxy status…</div>
+
+            <div class="panel" style="margin-bottom:16px;">
+              <div class="panel-header"><div><h3>Proxy backend &amp; HTTPS settings</h3>
+                <p class="muted">Caddy = simple + internal LAN CA. Traefik = Cloudflare DNS-01 certificates (incl. wildcard) and Docker-label discovery; no internal CA. Only one backend can run on 80/443 at a time — stop the other app first.</p></div></div>
+              <div class="panel-body">
+                <div class="form-row">
+                  <label class="field"><span>Backend</span>
+                    <select id="proxy-backend"><option value="caddy">Caddy</option><option value="traefik">Traefik</option></select></label>
+                  <label class="field"><span>ACME / Let's Encrypt email</span><input type="text" id="proxy-acme-email" placeholder="you@example.com" /></label>
+                  <label class="field"><span>Wildcard domain (optional)</span><input type="text" id="proxy-wildcard" placeholder="voidserver.nl" />
+                    <div class="field-hint">Gets one <code>*.domain</code> cert (Traefik + Cloudflare token).</div></label>
+                </div>
+                <label class="field"><span>Cloudflare API token (Traefik DNS-01, optional)</span><input type="password" id="proxy-cf-token" placeholder="Leave blank to keep the saved token" autocomplete="new-password" />
+                  <div class="field-hint" id="proxy-cf-token-hint">Scoped token: Zone → DNS → Edit for your zone only. Stored server-side in <code>data/proxy_settings.json</code> (600), never shown again.</div></label>
+                <div class="row-actions" style="margin-top:8px">
+                  <button class="btn btn-primary" onclick="saveProxySettings()">Save settings &amp; apply</button>
+                  <button class="btn btn-ghost" onclick="saveProxySettings(true)">Clear Cloudflare token</button>
+                </div>
+                <div id="proxy-settings-note" class="muted" style="margin-top:8px"></div>
+              </div>
+            </div>
 
             <div class="panel">
               <div class="panel-header">
@@ -710,6 +731,6 @@
     <div id="toast-container" class="toast-container"></div>
   </div>
 
-  <script src="/static/js/app.js?v=27"></script>
+  <script src="/static/js/app.js?v=28"></script>
 </body>
 </html>
