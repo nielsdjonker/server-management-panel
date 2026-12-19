@@ -328,6 +328,38 @@ async function loadDashboard() {
   } catch (e) {
     console.error(e);
   }
+  loadDashboardSummary();
+}
+
+async function loadDashboardSummary() {
+  const set = (id, v) => { const el = $(id); if (el) el.textContent = v; };
+  let dockerOk = false, libvirtOk = false;
+  try {
+    const d = await api('/api/apps');
+    const apps = d.apps || [];
+    set('dash-apps', `${apps.filter(a => a.status === 'running').length} / ${apps.length}`);
+    set('dash-apps-sub', apps.length ? 'template apps (website / game / docker)' : 'no apps yet');
+  } catch { set('dash-apps', '-'); set('dash-apps-sub', 'unavailable'); }
+  try {
+    const info = await api('/api/docker/info');
+    dockerOk = !!info.available;
+    set('dash-images', info.available ? (info.images ?? '-') : '-');
+    const c = await api('/api/docker/containers?all=true');
+    const conts = c.containers || [];
+    set('dash-containers', `${conts.filter(x => (x.state || '').toLowerCase() === 'running').length} / ${conts.length}`);
+    set('dash-containers-sub', 'all containers incl. app-owned');
+  } catch { set('dash-containers', '-'); set('dash-containers-sub', dockerOk ? 'unavailable' : 'Docker not available'); set('dash-images', '-'); }
+  try {
+    const vinfo = await api('/api/vms/info');
+    libvirtOk = !!vinfo.available;
+    const d = await api('/api/vms');
+    const vms = d.vms || [];
+    set('dash-vms', `${vms.filter(v => (v.state || '').toLowerCase().includes('running')).length} / ${vms.length}`);
+    set('dash-vms-sub', vms.map(v => v.name).join(', ') || 'no VMs');
+  } catch { set('dash-vms', '-'); set('dash-vms-sub', libvirtOk ? 'unavailable' : 'libvirt not available'); }
+  const ss = $('setup-status-text');
+  if (ss) ss.innerHTML = `<strong>Setup status:</strong> Docker ${dockerOk ? '✓ available' : '✗ unavailable'} · libvirt/KVM ${libvirtOk ? '✓ available' : '✗ unavailable'} · panel service running` +
+    ((dockerOk && libvirtOk) ? '' : ' — if a feature shows “unavailable”, check <code>sudo systemctl status docker libvirtd server-panel</code>');
 }
 
 function renderStats(s) {
@@ -1264,8 +1296,9 @@ function renderVMs(vms) {
 async function vmAction(name, action) {
   if (action === 'destroy' && !confirm(`Force power off VM "${name}"?`)) return;
   try {
-    await api(`/api/vms/${encodeURIComponent(name)}/action`, { method: 'POST', body: JSON.stringify({ action }) });
+    const res = await api(`/api/vms/${encodeURIComponent(name)}/action`, { method: 'POST', body: JSON.stringify({ action }) });
     toast(`VM ${name}: ${action}`, 'success');
+    if ((res.warnings || []).length) toast(res.warnings.join(' '), 'error');
     loadVMs();
   } catch (e) { toast('VM action failed: ' + e.message, 'error'); }
 }

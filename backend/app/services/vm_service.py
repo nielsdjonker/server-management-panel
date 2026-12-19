@@ -4,6 +4,8 @@ import shutil
 import subprocess
 import json
 import shlex
+import tempfile
+import time
 from pathlib import Path
 from typing import Optional, Dict, Any, List
 
@@ -251,6 +253,125 @@ def delete_vm(name: str) -> Dict[str, Any]:
             "removed_files": removed_files, "kept_files": kept_files}
 
 
+_GA_CHANNEL_NAME = "org.qemu.guest_agent.0"
+_GA_CHANNEL_XML = """<channel type='unix'>
+  <source mode='bind'/>
+  <target type='virtio' name='org.qemu.guest_agent.0'/>
+</channel>
+"""
+
+
+def _has_guest_agent(name: str) -> bool:
+    r = _virsh("dumpxml", name, check=False)
+    return r.returncode == 0 and _GA_CHANNEL_NAME in (r.stdout or "")
+
+
+def _ensure_guest_agent(name: str) -> bool:
+    """Add virtio-serial controller + QEMU guest-agent channel if missing.
+
+    Many guests (HAOS, most distros with qemu-guest-agent installed)
+    respond to agent commands even when they ignore ACPI power-button
+    events, which is the usual reason virsh shutdown/reboot appears to
+    do nothing. The controller usually cannot be hot-plugged, so this
+    is applied persistent-config first (live attach is attempted too);
+    the channel becomes usable at the latest after the next VM start.
+    Returns True if the channel exists in the live or inactive XML.
+    """
+    def _present(inactive: bool = False) -> bool:
+        args = ["dumpxml", name] + (["--inactive"] if inactive else [])
+        r = _virsh(*args, check=False)
+        return r.returncode == 0 and _GA_CHANNEL_NAME in (r.stdout or "")
+
+    if _present():
+        return True
+    tmp_files = []
+    def _attach(xml_text: str, *flags) -> bool:
+        tmp = None
+        try:
+            with tempfile.NamedTemporaryFile("w", suffix=".xml", delete=False) as f:
+                f.write(xml_text)
+                tmp = f.name
+            tmp_files.append(tmp)
+            return _virsh("attach-device", name, tmp, *flags, check=False).returncode == 0
+        except Exception:
+            return False
+
+    controller_xml = "<controller type='virtio-serial'/>\n"
+    # Controller: persistent (applies next start), try live too.
+    _attach(controller_xml, "--config")
+    _attach(controller_xml, "--live")
+    # Channel: live+config if possible, else persistent-only.
+    if not _attach(_GA_CHANNEL_XML, "--live", "--config"):
+        _attach(_GA_CHANNEL_XML, "--config")
+    for tmp in tmp_files:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+    return _present() or _present(inactive=True)
+
+
+def _agent_ping(name: str) -> bool:
+    r = _virsh("qemu-agent-command", name, '{"execute":"guest-ping"}', timeout=10, check=False)
+    return r.returncode == 0
+
+
+def _dom_state(name: str) -> str:
+    r = _virsh("domstate", name, check=False)
+    return (r.stdout or "").strip().lower() if r.returncode == 0 else ""
+
+
+def _wait_shutoff(name: str, timeout_s: float = 30) -> bool:
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        st = _dom_state(name)
+        if st in ("shut off", "shutoff", "idle", ""):
+            return True
+        time.sleep(1)
+    return _dom_state(name) in ("shut off", "shutoff", "idle", "")
+
+
+def _power_action(name: str, action: str) -> Dict[str, Any]:
+    """Shutdown/reboot preferring the QEMU guest agent over ACPI.
+
+    ACPI power-button events are routinely ignored (HAOS generic images
+    deliberately only react to a long press; server guests without acpid
+    ignore them too), whereas the guest agent actually executes the
+    request inside the guest. Returns warnings instead of silently
+    claiming success when the guest ignores the request.
+    """
+    warnings: List[str] = []
+    if not _has_guest_agent(name):
+        if _ensure_guest_agent(name):
+            warnings.append("QEMU guest agent channel was missing and has been added to this VM (takes effect now; the guest must run qemu-guest-agent for agent shutdowns).")
+        else:
+            warnings.append("No QEMU guest agent channel could be added; falling back to ACPI.")
+    agent_ok = _agent_ping(name)
+
+    if action == "shutdown":
+        if agent_ok:
+            r = _virsh("shutdown", name, "--mode", "agent", timeout=30, check=False)
+            if r.returncode == 0 and _wait_shutoff(name, 90):
+                return {"ok": True, "method": "agent", "warnings": warnings}
+            warnings.append("Guest-agent shutdown was requested but the VM was still running after 90s.")
+        r = _virsh("shutdown", name, timeout=30, check=False)
+        if r.returncode == 0 and _wait_shutoff(name, 20):
+            return {"ok": True, "method": "acpi", "warnings": warnings}
+        raise RuntimeError(
+            "VM did not shut down: the guest ignored ACPI shutdown and the QEMU "
+            "guest agent is unavailable/unresponsive (install qemu-guest-agent in "
+            "the guest, or shut down from inside the guest, or use Force off).")
+    # reboot
+    if agent_ok:
+        r = _virsh("reboot", name, "--mode", "agent", timeout=30, check=False)
+        if r.returncode == 0:
+            return {"ok": True, "method": "agent", "warnings": warnings}
+        warnings.append("Guest-agent reboot was rejected; falling back to ACPI.")
+    _virsh("reboot", name, timeout=30)
+    warnings.append("Reboot sent via ACPI — the guest may ignore it (e.g. HAOS generic images ignore short power-button presses). For a reliable reboot, run qemu-guest-agent inside the guest.")
+    return {"ok": True, "method": "acpi-unverified", "warnings": warnings}
+
+
 def vm_action(name: str, action: str):
     allowed = {"start", "shutdown", "destroy", "reboot", "reset", "suspend", "resume", "autostart", "undefine", "delete"}
     if action not in allowed:
@@ -259,6 +380,8 @@ def vm_action(name: str, action: str):
         _virsh("autostart", name)
     elif action in ("undefine", "delete"):
         return delete_vm(name)
+    elif action in ("shutdown", "reboot"):
+        return _power_action(name, action)
     else:
         _virsh(action, name)
     return {"ok": True}
@@ -610,6 +733,7 @@ def create_vm(spec: Dict[str, Any]):
         "--vcpus", str(vcpus),
         "--graphics", graphics,
         "--video", "virtio",
+        "--channel", f"unix,target_type=virtio,name={_GA_CHANNEL_NAME}",
         "--os-variant", os_variant,
         "--noautoconsole",
     ]

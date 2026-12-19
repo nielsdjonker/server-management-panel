@@ -1,0 +1,28 @@
+# Add this ONE service next to your Crafty `app` service in the same
+# docker-compose.yml. After that, importing a modpack is one line:
+# add a link to MODRINTH_PACKS below and `docker compose up -d modrinth-import`
+# (or just drop a .txt file into ./import/modrinth-queue/ on the host).
+services:
+  modrinth-import:
+    build: ./modrinth-importer        # folder containing Dockerfile + modrinth_import.py
+    image: crafty-modrinth-importer:local
+    container_name: crafty-modrinth-import
+    depends_on:
+      - app                            # your Crafty service name
+    volumes:
+      - ./import:/crafty/import        # same host folders Crafty uses
+      - ./servers:/crafty/servers
+    environment:
+      TZ: "Europe/Amsterdam"
+      CRAFTY_URL: "https://app:8443"   # https + Crafty service name on the compose network
+      # ONE LINE PER PACK TO IMPORT (slug, project URL, version URL or .mrpack URL;
+      # append @<version_number> to pin a version). Leave empty to just watch the queue.
+      MODRINTH_PACKS: ""
+      # Get this in Crafty: your user -> API keys -> new key with full access.
+      CRAFTY_API_KEY: ""
+      # ...or instead of an API key:
+      # CRAFTY_USERNAME: "admin"
+      # CRAFTY_PASSWORD: ""
+      MODRINTH_MEM_MIN: "2"
+      MODRINTH_MEM_MAX: "6"
+    restart: unless-stopped

@@ -204,6 +204,24 @@
               </div>
             </div>
 
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>Apps, containers &amp; VMs</h3>
+                  <p class="muted">Live counts from the unified Apps tile list and libvirt — manage them on the Apps / Virtual Machines pages</p>
+                </div>
+                <button class="btn btn-ghost btn-small" onclick="loadDashboard()">Refresh</button>
+              </div>
+              <div class="panel-body">
+                <div class="stats-grid" style="margin:0">
+                  <div class="stat-card"><div class="stat-label">Apps running</div><div class="stat-value" id="dash-apps">-</div><div class="stat-sub" id="dash-apps-sub">-</div></div>
+                  <div class="stat-card"><div class="stat-label">Containers running</div><div class="stat-value" id="dash-containers">-</div><div class="stat-sub" id="dash-containers-sub">-</div></div>
+                  <div class="stat-card"><div class="stat-label">VMs running</div><div class="stat-value" id="dash-vms">-</div><div class="stat-sub" id="dash-vms-sub">-</div></div>
+                  <div class="stat-card"><div class="stat-label">Docker images</div><div class="stat-value" id="dash-images">-</div><div class="stat-sub">local images</div></div>
+                </div>
+              </div>
+            </div>
+
             <div class="grid-2">
               <div class="panel">
                 <div class="panel-header">
@@ -216,11 +234,11 @@
                   <div class="quick-actions">
                     <button class="quick-action" onclick="navigate('apps'); openCreateAppModal()">
                       <span class="qa-icon">+</span>
-                      <span class="qa-text"><strong>New website / game server</strong><small>Deploy from a template</small></span>
+                      <span class="qa-text"><strong>New app</strong><small>Template, Docker preset or compose.yml import</small></span>
                     </button>
-                    <button class="quick-action" onclick="navigate('docker')">
+                    <button class="quick-action" onclick="navigate('apps')">
                       <span class="qa-icon">▣</span>
-                      <span class="qa-text"><strong>Manage containers</strong><small>Start, stop, logs, run images</small></span>
+                      <span class="qa-text"><strong>Manage apps &amp; containers</strong><small>One tile list — start, stop, logs, edit</small></span>
                     </button>
                     <button class="quick-action" onclick="navigate('vms')">
                       <span class="qa-icon">◫</span>
@@ -231,8 +249,8 @@
                       <span class="qa-text"><strong>Browse files</strong><small>Upload, edit, and organize</small></span>
                     </button>
                   </div>
-                  <div class="notice notice-info" style="margin-top:14px">
-                    <strong>Setup status:</strong> Docker and libvirt/KVM were installed and the panel service is running. If a feature shows “unavailable”, refresh the page or check <code>sudo systemctl status docker libvirtd server-panel</code>.
+                  <div class="notice notice-info" id="setup-status-text" style="margin-top:14px">
+                    <strong>Setup status:</strong> checking Docker / libvirt…
                   </div>
                 </div>
               </div>
@@ -741,6 +759,6 @@
     <div id="toast-container" class="toast-container"></div>
   </div>
 
-  <script src="/static/js/app.js?v=44"></script>
+  <script src="/static/js/app.js?v=46"></script>
 </body>
 </html>
