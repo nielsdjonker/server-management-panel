@@ -253,6 +253,9 @@ function navigate(page) {
   $('page-title').textContent = meta.title;
   $('page-subtitle').textContent = meta.sub;
   const sb = $('sidebar'); if (sb) sb.classList.remove('open');
+  // Global status (host pill + root access) must refresh on every page,
+  // not only via the Dashboard. (Dashboard does it inside loadDashboard.)
+  if (page !== 'dashboard') loadGlobalStatus();
   // load page
   if (page === 'dashboard') loadDashboard();
   if (page === 'apps') loadApps();
@@ -285,20 +288,37 @@ function closeModal(e) {
 }
 
 // ---------- Dashboard ----------
-async function loadDashboard() {
-  loadRootStatus();
-  loadMetrics();
+async function loadHostPill() {
   try {
     const s = await api('/api/system/stats');
-    renderStats(s);
-    renderSystemInfo(s);
     $('host-pill-text').textContent = s.hostname || 'server';
     document.querySelector('#host-pill .dot').className = 'dot dot-ok';
+    return s;
   } catch (e) {
     $('host-pill-text').textContent = 'connection error';
     document.querySelector('#host-pill .dot').className = 'dot dot-bad';
     // don't spam toast on polling
     console.error(e);
+    return null;
+  }
+}
+
+// Global (all-pages) status: host pill in the topbar + Root Access state.
+// Previously these were only refreshed by loadDashboard(), so they stayed
+// stale ("connecting...", expired root badge, wrong host after a server
+// switch) until the user went back to the Dashboard.
+function loadGlobalStatus() {
+  loadHostPill();
+  loadRootStatus();
+}
+
+async function loadDashboard() {
+  loadRootStatus();
+  loadMetrics();
+  const s = await loadHostPill();
+  if (s) {
+    renderStats(s);
+    renderSystemInfo(s);
   }
   try {
     const p = await api('/api/system/processes?limit=20');
@@ -374,6 +394,7 @@ function startStatsPolling() {
   if (state.statsTimer) clearInterval(state.statsTimer);
   state.statsTimer = setInterval(() => {
     if (state.page === 'dashboard') loadDashboard();
+    else loadGlobalStatus();
   }, 5000);
 }
 
