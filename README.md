@@ -249,8 +249,10 @@ work correctly.
 Interactive web shell (PTY over WebSocket, xterm.js) as the panel user, plus
 “open in new tab”.
 
-### Services
+### Services (on the Settings page, bottom)
 View systemd services; start/stop/restart (via restricted sudo rules).
+Moved into the Settings page in v0.1.12 (old `services` bookmarks/state
+redirect there automatically).
 
 ### Firewall (UFW)
 Enable/disable the host firewall, see all rules (parsed live), add rules

@@ -18,7 +18,7 @@ const state = {
 
 // ---------- Remember where the user was (survives refresh) ----------
 const UI_STATE_KEY = 'panel.ui.v1';
-const VALID_PAGES = ['dashboard','apps','proxy','docker','vms','files','schedules','services','firewall','servers','terminal','settings'];
+const VALID_PAGES = ['dashboard','apps','proxy','docker','vms','files','schedules','firewall','servers','terminal','settings'];
 function loadUiState() {
   try { return JSON.parse(localStorage.getItem(UI_STATE_KEY) || '{}') || {}; } catch { return {}; }
 }
@@ -236,7 +236,6 @@ const pageMeta = {
   vms: { title: 'Virtual Machines', sub: 'KVM/libvirt virtual machines' },
   proxy: { title: 'Proxy (domains)', sub: 'Traefik reverse proxy: domains/IPs → backends' },
   files: { title: 'Files', sub: 'Browse and manage server files' },
-  services: { title: 'Services', sub: 'Systemd services on this host' },
   firewall: { title: 'Firewall', sub: 'UFW host firewall rules and ports' },
   schedules: { title: 'Schedules', sub: 'Scheduled restarts (host, containers, apps, VMs)' },
   servers: { title: 'Servers', sub: 'Multi-server: master mode and registered workers' },
@@ -245,6 +244,7 @@ const pageMeta = {
 };
 
 function navigate(page) {
+  if (page === 'services') page = 'settings'; // Services moved into Settings (v0.1.12)
   if (!VALID_PAGES.includes(page)) page = 'dashboard';
   saveUiState({ page, scrollY: 0 });
   state.page = page;
@@ -266,10 +266,9 @@ function navigate(page) {
   if (page === 'files') initFiles();
   if (page === 'schedules') loadSchedules();
   if (page === 'servers') loadServersPage();
-  if (page === 'services') loadServices();
   if (page === 'firewall') loadFirewall();
   if (page === 'terminal') loadTerminal();
-  if (page === 'settings') loadSettingsPage();
+  if (page === 'settings') { loadSettingsPage(); loadServices(); }
 }
 
 function showModal(title, bodyHtml, footerHtml, wide=false) {
@@ -1684,8 +1683,8 @@ function traefikStatusText(status) {
     : t.mode === 'installed' ? `app installed but not running — start the <code>${esc((t.app_dir || '').split('/').pop() || 'traefik')}</code> app on the Apps page`
     : 'not installed — create it on the Apps page (Traefik Proxy template), then start it';
   return `<strong>Traefik:</strong> ${tText}` +
-    (status.settings && status.settings.cloudflare_token_set ? ' · Cloudflare DNS-01 token saved' : ' · no Cloudflare token yet (HTTP challenge fallback — see Settings ⚙)') +
-    (status.settings && status.settings.acme_email_set ? '' : ' · no ACME email yet (see Settings ⚙)');
+    (status.settings && status.settings.cloudflare_token_set ? ' · Cloudflare DNS-01 token saved' : ' · no Cloudflare token yet (HTTP challenge fallback)') +
+    (status.settings && status.settings.acme_email_set ? '' : ' · no ACME email yet');
 }
 
 async function loadProxy() {
@@ -1699,8 +1698,7 @@ async function loadProxy() {
     const t = status.traefik || {};
     $('proxy-status').className = 'notice ' + (t.mode === 'docker' ? 'notice-info' : 'notice-warn');
     $('proxy-status').style.marginBottom = '14px';
-    $('proxy-status').innerHTML = traefikStatusText(status) +
-      ' · HTTPS/port settings: <a href="#" onclick="navigate(\'settings\'); return false;">Settings page</a>';
+    $('proxy-status').innerHTML = traefikStatusText(status);
   }
   try {
     const data = await api('/api/proxy/hosts');
