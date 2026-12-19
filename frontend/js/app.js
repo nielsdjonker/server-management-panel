@@ -18,7 +18,7 @@ const state = {
 
 // ---------- Remember where the user was (survives refresh) ----------
 const UI_STATE_KEY = 'panel.ui.v1';
-const VALID_PAGES = ['dashboard','apps','proxy','docker','vms','files','schedules','firewall','servers','terminal','settings'];
+const VALID_PAGES = ['dashboard','apps','proxy','vms','files','schedules','firewall','servers','terminal','settings'];
 function loadUiState() {
   try { return JSON.parse(localStorage.getItem(UI_STATE_KEY) || '{}') || {}; } catch { return {}; }
 }
@@ -231,8 +231,7 @@ async function submitChangePassword(required) {
 // ---------- Navigation / modal ----------
 const pageMeta = {
   dashboard: { title: 'Dashboard', sub: 'Overview of your server' },
-  apps: { title: 'Apps & Game Servers', sub: 'Deploy and manage containerized websites and game servers' },
-  docker: { title: 'Docker', sub: 'Containers and images on this host' },
+  apps: { title: 'Apps', sub: 'Websites, game servers & Docker containers' },
   vms: { title: 'Virtual Machines', sub: 'KVM/libvirt virtual machines' },
   proxy: { title: 'Proxy (domains)', sub: 'Traefik reverse proxy: domains/IPs → backends' },
   files: { title: 'Files', sub: 'Browse and manage server files' },
@@ -245,6 +244,7 @@ const pageMeta = {
 
 function navigate(page) {
   if (page === 'services') page = 'settings'; // Services moved into Settings (v0.1.12)
+  if (page === 'docker') page = 'apps'; // Docker merged into Apps (v0.1.15)
   if (!VALID_PAGES.includes(page)) page = 'dashboard';
   saveUiState({ page, scrollY: 0 });
   state.page = page;
@@ -259,8 +259,7 @@ function navigate(page) {
   if (page !== 'dashboard') loadGlobalStatus();
   // load page
   if (page === 'dashboard') loadDashboard();
-  if (page === 'apps') loadApps();
-  if (page === 'docker') loadDocker();
+  if (page === 'apps') { loadApps(); loadDocker(); }
   if (page === 'vms') loadVMs();
   if (page === 'proxy') loadProxy();
   if (page === 'files') initFiles();
@@ -869,18 +868,38 @@ function containerStateBadge(stateStr) {
 }
 
 function renderContainers(containers) {
-  const tbody = $('containers-table').querySelector('tbody');
+  const grid = $('containers-grid');
+  if (!grid) return;
   if (!containers.length) {
-    tbody.innerHTML = '<tr><td colspan="5" class="table-empty">No containers found.</td></tr>';
+    grid.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-icon">▣</div>
+        <h3>No containers found</h3>
+        <p class="muted">Run a container with “+ Run container” above, or create an app from a template.</p>
+        <button class="btn btn-primary" onclick="openRunContainerModal()">+ Run container</button>
+      </div>`;
     return;
   }
-  tbody.innerHTML = containers.map(c => `
-    <tr>
-      <td><div style="font-weight:500">${esc(c.name || '-')}</div><div class="mono muted" style="font-size:11px">${esc((c.id||'').slice(0,12))}</div></td>
-      <td class="mono" style="font-size:12px">${esc(c.image || '-')}</td>
-      <td>${containerStateBadge(c.state)}<div class="muted" style="font-size:11px; margin-top:4px">${esc(c.status || '')}</div></td>
-      <td class="mono" style="font-size:11px">${esc(c.ports || '-')}</td>
-      <td class="actions-cell">
+  grid.innerHTML = containers.map(c => {
+    const icon = (c.name || 'C').slice(0, 1).toUpperCase();
+    return `
+    <div class="app-card">
+      <div class="app-card-top">
+        <div class="app-card-title">
+          <div class="app-icon">${esc(icon)}</div>
+          <div>
+            <h4>${esc(c.name || '-')}</h4>
+            <div class="app-meta mono" style="font-size:11px">${esc((c.id || '').slice(0, 12))}</div>
+          </div>
+        </div>
+        ${containerStateBadge(c.state)}
+      </div>
+      <div class="app-card-desc">${esc(c.status || '')}</div>
+      <div class="app-card-info">
+        <span>Image: <span class="mono">${esc(c.image || '-')}</span></span>
+        <span>Ports: <span class="mono">${esc(c.ports || '-')}</span></span>
+      </div>
+      <div class="app-card-actions">
         <button class="btn btn-small btn-secondary" onclick="containerAction('${esc(c.name)}','start')">Start</button>
         <button class="btn btn-small btn-ghost" onclick="containerAction('${esc(c.name)}','restart')">Restart</button>
         <button class="btn btn-small btn-ghost" onclick="containerAction('${esc(c.name)}','stop')">Stop</button>
@@ -888,9 +907,9 @@ function renderContainers(containers) {
         <button class="btn btn-small btn-secondary" onclick="openEditContainer('${esc(c.name)}')">Edit</button>
         <button class="btn btn-small btn-ghost" onclick="saveContainerAsTemplate('${esc(c.name)}')">Template</button>
         <button class="btn btn-small btn-danger" onclick="containerAction('${esc(c.name)}','remove')">Remove</button>
-      </td>
-    </tr>
-  `).join('');
+      </div>
+    </div>`;
+  }).join('');
 }
 
 function renderImages(images) {
@@ -1265,35 +1284,53 @@ function vmStateBadge(stateStr) {
 }
 
 function renderVMs(vms) {
-  const tbody = $('vms-table').querySelector('tbody');
+  const grid = $('vms-grid');
+  if (!grid) return;
   if (!vms.length) {
-    tbody.innerHTML = '<tr><td colspan="6" class="table-empty">No virtual machines found.</td></tr>';
+    grid.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-icon">▣</div>
+        <h3>No virtual machines found</h3>
+        <p class="muted">Create a VM from an ISO, or import an existing disk image (.qcow2/.vdi/…).</p>
+        <button class="btn btn-primary" onclick="openCreateVMModal()">+ New VM</button>
+      </div>`;
     return;
   }
-  tbody.innerHTML = vms.map(vm => {
+  grid.innerHTML = vms.map(vm => {
     const name = esc(vm.name);
     const running = (vm.state || '').toLowerCase().includes('running');
+    const icon = (vm.name || 'V').slice(0, 1).toUpperCase();
     return `
-      <tr>
-        <td><div style="font-weight:500">${name}</div><div class="mono muted" style="font-size:11px">${esc(vm.uuid || '')}</div></td>
-        <td>${vmStateBadge(vm.state)}</td>
-        <td>${esc(vm.cpus || '-')}</td>
-        <td>${esc(vm.max_memory || vm.used_memory || '-')}</td>
-        <td>${esc(vm.autostart || '-')}</td>
-        <td class="actions-cell">
-          <button class="btn btn-small btn-secondary" onclick="openEditVM('${name}')">Edit</button>
-          <button class="btn btn-small btn-ghost" onclick="makeVmTemplate('${name}')">Template</button>
-          <button class="btn btn-small btn-danger" onclick="deleteVM('${name}')">Delete</button>
-          ${running
-            ? `<button class="btn btn-small btn-secondary" onclick="openVMConsole('${name}')">Console</button>
-               <button class="btn btn-small btn-ghost" onclick="vmAction('${name}','shutdown')">Shutdown</button>
-               <button class="btn btn-small btn-ghost" onclick="vmAction('${name}','reboot')">Reboot</button>
-               <button class="btn btn-small btn-danger" onclick="vmAction('${name}','destroy')">Force off</button>`
-            : `<button class="btn btn-small btn-secondary" onclick="vmAction('${name}','start')">Start</button>
-               <button class="btn btn-small btn-ghost" onclick="vmAction('${name}','autostart')">Autostart</button>`
-          }
-        </td>
-      </tr>`;
+    <div class="app-card">
+      <div class="app-card-top">
+        <div class="app-card-title">
+          <div class="app-icon">${esc(icon)}</div>
+          <div>
+            <h4>${name}</h4>
+            <div class="app-meta mono" style="font-size:11px">${esc(vm.uuid || '')}</div>
+          </div>
+        </div>
+        ${vmStateBadge(vm.state)}
+      </div>
+      <div class="app-card-info">
+        <span>vCPUs: <span class="mono">${esc(vm.cpus || '-')}</span></span>
+        <span>Memory: <span class="mono">${esc(vm.max_memory || vm.used_memory || '-')}</span></span>
+        <span>Autostart: <span class="mono">${esc(vm.autostart || '-')}</span></span>
+      </div>
+      <div class="app-card-actions">
+        <button class="btn btn-small btn-secondary" onclick="openEditVM('${name}')">Edit</button>
+        <button class="btn btn-small btn-ghost" onclick="makeVmTemplate('${name}')">Template</button>
+        <button class="btn btn-small btn-danger" onclick="deleteVM('${name}')">Delete</button>
+        ${running
+          ? `<button class="btn btn-small btn-secondary" onclick="openVMConsole('${name}')">Console</button>
+             <button class="btn btn-small btn-ghost" onclick="vmAction('${name}','shutdown')">Shutdown</button>
+             <button class="btn btn-small btn-ghost" onclick="vmAction('${name}','reboot')">Reboot</button>
+             <button class="btn btn-small btn-danger" onclick="vmAction('${name}','destroy')">Force off</button>`
+          : `<button class="btn btn-small btn-secondary" onclick="vmAction('${name}','start')">Start</button>
+             <button class="btn btn-small btn-ghost" onclick="vmAction('${name}','autostart')">Autostart</button>`
+        }
+      </div>
+    </div>`;
   }).join('');
 }
 

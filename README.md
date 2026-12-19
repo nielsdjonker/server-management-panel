@@ -74,7 +74,12 @@ Live CPU / memory / disk / uptime / load, host details, top processes.
 Auto-refreshes. Your browser remembers which page (and Files folder) you were
 on, so a refresh or reopen returns you to the same place.
 
-### Apps & Game Servers (containerized, Docker Compose)
+### Apps (containerized websites & game servers + Docker containers)
+The **Apps** page merges the old Apps & Game Servers and Docker pages:
+template apps on top, plain Docker containers as tiles below it (same
+card layout + actions: start/restart/stop/logs/edit/template/remove),
+then the Docker images table. `install.sh`/old `docker` bookmarks
+redirect to Apps automatically.
 One-click templates — each app gets its own folder under
 `data/apps/<name>/` with an editable `docker-compose.yml`:
 
@@ -92,9 +97,10 @@ files in-place or via **Open in Files**, delete (containers + app folder).
 > (e.g. Minecraft preset uses host `25566` → container `25565`). The internal
 > container port is not the one you type.
 
-### Docker
-Containers: start/stop/restart/remove, logs, inspect — plus an **Edit**
-button per container:
+### Docker (now on the Apps page)
+Containers are shown as tiles (image, status, ports, short ID) with
+start/stop/restart/remove, logs, inspect — plus an **Edit**
+button per tile:
 - *Plain containers* (e.g. `docker run`): edit image/ports/env/volumes/cmd/
   restart policy and **recreate** (bind mounts & named volumes keep data;
   network/privileges/devices preserved; env values may contain commas)
@@ -127,6 +133,8 @@ button per container:
 - **Delete:** stops the VM, removes the definition, and cleans up its pool
   disk files. Original ISO/image files in your home folder and shared staged
   ISOs are kept.
+- **Tiles:** VMs are shown as cards like apps/containers (state badge,
+  vCPUs/memory/autostart, all actions on the tile).
 - **Console:** in-browser VNC (noVNC is vendored locally — no CDN needed on
   the viewing device). VM must be running with VNC graphics.
 - Networks/storage-pool overview; OS-variant picker (osinfo-db)
