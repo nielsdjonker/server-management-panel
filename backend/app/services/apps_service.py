@@ -827,6 +827,28 @@ CMD ["npm", "start"]
 """
         return compose, files
 
+    if template == "crafty-controller":
+        files["README.txt"] = "Crafty Controller (Minecraft server manager, web panel).\nOpen https://<server-ip>:" + str(port) + " (HTTPS with a self-signed cert - accept the warning). First login: user admin, password is generated on first start in ./config/default-creds.txt (check logs / Files). Create your Minecraft servers inside Crafty; give them ports inside the published 25500-25600 range (25565 is in it). Bedrock uses 19132/udp (published fixed). Dynmap (8123) is not published by default - add the mapping in docker-compose.yml if you use the Dynmap plugin. Data: ./servers, ./config, ./backups, ./logs, ./import.\n"
+        compose = f"""services:
+  app:
+    image: registry.gitlab.com/crafty-controller/crafty-4:latest
+    container_name: app-{name}
+    ports:
+      - "{port}:8443"
+      - "19132:19132/udp"
+      - "25500-25600:25500-25600"
+    volumes:
+      - ./backups:/crafty/backups
+      - ./logs:/crafty/logs
+      - ./servers:/crafty/servers
+      - ./config:/crafty/app/config
+      - ./import:/crafty/import
+    environment:
+      TZ: "Europe/Amsterdam"
+    restart: unless-stopped
+"""
+        return compose, files
+
     if template == "traefik-proxy":
         files["README.txt"] = (
             "Traefik reverse proxy (managed by this panel).\n"
@@ -1239,5 +1261,6 @@ def list_templates():
         {"id": "wg-easy", "kind": "docker", "name": "WG-Easy (WireGuard VPN)", "description": "WireGuard VPN server with a web UI for clients/QR/configs (setup wizard on first visit). VPN on UDP 51820; web UI on the app port."},
         {"id": "satisfactory", "kind": "game", "name": "Satisfactory", "description": "Satisfactory dedicated server (wolveix image). ~8 GB first download; 8-16 GB RAM recommended."},
         {"id": "rust", "kind": "game", "name": "Rust", "description": "Rust dedicated server (didstopia image, installs on startup). RCON password generated into the compose file; game/query/RCON ports are app port/+1/+2."},
+        {"id": "crafty-controller", "kind": "game", "name": "Crafty Controller (Minecraft manager)", "description": "Web panel to create/manage Minecraft Java+Bedrock servers (setup wizard in Crafty itself). Panel on the app port (HTTPS, self-signed); Minecraft servers use ports 25500-25600."},
         {"id": "terraria", "kind": "game", "name": "Terraria", "description": "Terraria vanilla server (ryshe image). First start auto-creates a medium world; edit the command in the compose file for size/password."},
     ] + list_custom_templates()

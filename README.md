@@ -115,6 +115,7 @@ One-click templates — each app gets its own folder under
   Uptime Kuma, File Browser, Gitea, Mealie (recipes), Syncthing
 - **Game servers:** Minecraft (Paper), Minecraft Bedrock, Valheim,
   Factorio, Counter-Strike 2, Satisfactory, Rust, Terraria,
+  Crafty Controller (Minecraft server manager panel)
   generic SteamCMD
 - **Docker / infrastructure:** Traefik Proxy, Samba file server,
   AdGuard Home (DNS), Watchtower (auto-updates), WG-Easy (WireGuard VPN)
