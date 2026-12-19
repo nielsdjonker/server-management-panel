@@ -334,8 +334,32 @@ def list_host_interfaces():
     except Exception:
         pass
     bridge_set = set(bridges)
-    physical = [i for i in interfaces if i["name"] not in bridge_set
-                and not i["name"].startswith(("virbr", "br-", "docker", "veth"))]
+    # Bridges backing a libvirt network (e.g. virbr0 for "default") are
+    # already covered by the NAT/isolated entries — listing them again
+    # as plain bridges is confusing. Docker-managed bridges (docker0,
+    # br-<hash>) are not VM attachment points either. Only real,
+    # user-facing bridges (e.g. vmbr0) stay in the dropdown.
+    libvirt_bridges = {n.get("bridge") for n in list_networks() if n.get("bridge")}
+
+    def _is_docker_bridge(bname: str) -> bool:
+        return bname == "docker0" or re.fullmatch(r"br-[0-9a-f]{12}", bname or "") is not None
+
+    bridges = [b for b in bridges if b not in libvirt_bridges and not _is_docker_bridge(b)]
+
+    def _usable_macvtap(entry) -> bool:
+        name = entry["name"]
+        if name in bridge_set or name.startswith(("virbr", "br-", "docker", "veth", "vnet")):
+            return False  # bridges, docker/veth plumbing, VM tap devices
+        if not entry.get("up"):
+            return False  # down NICs can't create macvtap devices now
+        sysfs = Path(f"/sys/class/net/{name}")
+        if (sysfs / "master").exists() or (sysfs / "bridge").exists():
+            return False  # enslaved to a bridge (e.g. vmbr0) — use that bridge instead
+        if (sysfs / "wireless").exists():
+            return False  # macvtap doesn't work on Wi-Fi
+        return True
+
+    physical = [i for i in interfaces if _usable_macvtap(i)]
     return {"interfaces": physical, "bridges": bridges, "all": interfaces}
 
 

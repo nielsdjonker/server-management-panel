@@ -1318,24 +1318,24 @@ function networkOptionsHtml(selected, nets, ifaces) {
   });
   if (!natNets.length && !(nets || []).length) natNets.push({ name: 'default' });
   if (natNets.length) {
-    opts.push('<optgroup label="NAT (virtual network, private IP)">');
+    opts.push('<optgroup label="NAT">');
     natNets.forEach(n => opts.push(opt(`nat:${n.name}`, `NAT — ${n.name}${n.active === 'active' ? ' (active)' : ''}`)));
     opts.push('</optgroup>');
   }
   if (isoNets.length) {
-    opts.push('<optgroup label="Isolated (no internet / no LAN)">');
+    opts.push('<optgroup label="Isolated (no LAN)">');
     isoNets.forEach(n => opts.push(opt(`isolated:${n.name}`, `Isolated — ${n.name}`)));
     opts.push('</optgroup>');
   }
   const bridges = (ifaces && ifaces.bridges) || [];
   if (bridges.length) {
-    opts.push('<optgroup label="Bridge (existing bridge device)">');
+    opts.push('<optgroup label="Bridge">');
     bridges.forEach(b => opts.push(opt(`bridge:${b}`, `Bridge — ${b}`)));
     opts.push('</optgroup>');
   }
   const phys = (ifaces && ifaces.interfaces) || [];
   if (phys.length) {
-    opts.push('<optgroup label="Bridged via macvtap (VM gets a LAN IP)">');
+    opts.push('<optgroup label="Macvtap (direct LAN IP)">');
     phys.forEach(i => opts.push(opt(`macvtap:${i.name}`, `Macvtap — ${i.name}${i.mac ? ' (' + i.mac + ')' : ''}${i.up ? '' : ' (down)'}`)));
     opts.push('</optgroup>');
   }
