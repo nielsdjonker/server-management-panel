@@ -570,6 +570,9 @@ def create_vm(spec: Dict[str, Any]):
     if mode not in ("iso", "import"):
         mode = "import" if (spec.get("disk_image_path") and not iso) else "iso"
 
+    boot_type = _normalize_boot_type(spec.get("boot_type") or "bios")
+    boot_suffix = ",uefi" if boot_type == "uefi" else ""
+
     _net = parse_network_spec(network)
     base_cmd = [
         "sudo", "virt-install",
@@ -583,6 +586,12 @@ def create_vm(spec: Dict[str, Any]):
     ]
     if _net.get("arg"):
         base_cmd += ["--network", _net["arg"]]
+    if boot_type == "uefi":
+        # q35 + OVMF firmware (HAOS and other GPT/EFI appliance images
+        # will not boot at all under the default SeaBIOS/i440fx setup).
+        if not Path(OVMF_CODE).exists():
+            raise RuntimeError(f"UEFI firmware not found ({OVMF_CODE}). Install the ovmf package.")
+        base_cmd += ["--machine", "q35"]
 
     if mode == "import":
         image_path = spec.get("disk_image_path")
@@ -595,10 +604,10 @@ def create_vm(spec: Dict[str, Any]):
             size_bytes = _resize_staged_disk(staged, int(target_gb))
         cmd = base_cmd + [
             "--disk", f"path={staged},format={fmt},bus=virtio",
-            "--boot", "hd,cdrom,network",
+            "--boot", f"hd,cdrom,network{boot_suffix}",
         ]
         r = _run(cmd, timeout=600)
-        return {"ok": True, "mode": "import", "disk": staged, "format": fmt, "size_bytes": size_bytes, "output": (r.stdout + r.stderr).strip()}
+        return {"ok": True, "mode": "import", "boot_type": boot_type, "disk": staged, "format": fmt, "size_bytes": size_bytes, "output": (r.stdout + r.stderr).strip()}
 
     if not iso:
         raise ValueError("iso_path is required for new VM creation")
@@ -607,11 +616,182 @@ def create_vm(spec: Dict[str, Any]):
 
     cmd = base_cmd + [
         "--disk", f"size={disk_gb},bus=virtio" if not disk_path else f"path={disk_path},size={disk_gb},bus=virtio",
-        "--boot", "cdrom,hd,network",
+        "--boot", f"cdrom,hd,network{boot_suffix}",
         "--cdrom", iso,
     ]
     r = _run(cmd, timeout=300)
-    return {"ok": True, "mode": "iso", "output": (r.stdout + r.stderr).strip()}
+    return {"ok": True, "mode": "iso", "boot_type": boot_type, "output": (r.stdout + r.stderr).strip()}
+
+
+OVMF_CODE = "/usr/share/OVMF/OVMF_CODE_4M.fd"
+OVMF_VARS_TEMPLATE = "/usr/share/OVMF/OVMF_VARS_4M.fd"
+
+
+def _normalize_boot_type(value) -> str:
+    bt = str(value or "").strip().lower()
+    if bt in ("uefi", "efi"):
+        return "uefi"
+    if bt in ("bios", "legacy", "seabios"):
+        return "bios"
+    raise ValueError("boot_type must be 'bios' or 'uefi'")
+
+
+def _get_boot_type(summary_root=None, name: str = "") -> str:
+    """'uefi' if the domain XML loads OVMF (loader pflash / firmware='efi'), else 'bios'."""
+    import xml.etree.ElementTree as ET
+    root = summary_root
+    if root is None:
+        root = ET.fromstring(get_xml(name))
+    os_el = root.find("./os")
+    if os_el is None:
+        return "bios"
+    if (os_el.get("firmware") or "").lower() == "efi":
+        return "uefi"
+    loader = os_el.find("./loader")
+    if loader is not None and (loader.text or "").strip():
+        return "uefi"
+    return "bios"
+
+
+def _default_i440fx_machine() -> str:
+    """Newest versioned pc-i440fx machine QEMU offers.
+
+    The bare 'pc-i440fx' alias is rejected by libvirt here ("supports PCI
+    but no PCI controller added") even with an explicit pci-root
+    controller, while the versioned name (e.g. pc-i440fx-stonking on
+    QEMU 11) defines fine - so discover it instead of hard-coding.
+    """
+    try:
+        r = subprocess.run(["qemu-system-x86_64", "-machine", "help"],
+                           capture_output=True, text=True, timeout=30)
+        for line in (r.stdout or "").splitlines():
+            tok = line.strip().split()[0].rstrip(",") if line.strip() else ""
+            if tok.startswith("pc-i440fx-"):
+                return tok
+    except Exception:
+        pass
+    return "pc-i440fx"
+
+
+def _set_boot_type(name: str, boot_type: str) -> None:
+    """Rewrite firmware/machine in the INACTIVE domain XML and redefine it.
+
+    UEFI = q35 machine + OVMF pflash loader/nvram (needed for GPT/EFI images
+    such as Home Assistant OS, which hang at SeaBIOS' "Booting from Hard
+    Disk..." under BIOS). BIOS = i440fx machine, no loader/nvram.
+    Switching machine types invalidates the old PCI <address> assignments,
+    so they are stripped and libvirt reassigns them on define. Boot order
+    and all devices/disks/networks are preserved. The VM must be shut off
+    (enforced by the caller) - this only changes how it boots next time;
+    it does not convert the guest disk between MBR and GPT.
+    """
+    import xml.etree.ElementTree as ET
+    bt = _normalize_boot_type(boot_type)
+    r = _virsh("dumpxml", "--inactive", name, timeout=60)
+    root = ET.fromstring(r.stdout)
+    os_el = root.find("./os")
+    if os_el is None:
+        raise RuntimeError("Domain XML has no <os> element")
+    type_el = os_el.find("./type")
+    if type_el is None:
+        raise RuntimeError("Domain XML has no <os><type> element")
+
+    # Preserve an existing NVRAM path so switching back/forth reuses the
+    # same UEFI variables file instead of orphaning it.
+    old_nvram = os_el.find("./nvram")
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", str(name)).strip("_") or "vm"
+    nvram_path = (old_nvram.text or "").strip() if old_nvram is not None else ""
+    if not nvram_path:
+        nvram_path = f"/var/lib/libvirt/qemu/nvram/{slug}_VARS.fd"
+
+    if bt == "uefi":
+        if not Path(OVMF_CODE).exists() or not Path(OVMF_VARS_TEMPLATE).exists():
+            raise RuntimeError(f"UEFI firmware not found ({OVMF_CODE} / {OVMF_VARS_TEMPLATE}). Install the ovmf package.")
+        os_el.set("firmware", "efi")
+        type_el.set("machine", "q35")
+        # libvirt refuses UEFI without ACPI ("UEFI requires ACPI on this
+        # architecture") - panel/virt-install VMs have it, hand-made ones
+        # may not, so ensure it rather than failing the whole switch.
+        features_el = root.find("./features")
+        if features_el is None:
+            features_el = ET.Element("features")
+            root.insert(list(root).index(os_el) + 1, features_el)
+        if features_el.find("./acpi") is None:
+            features_el.insert(0, ET.Element("acpi"))
+    else:
+        os_el.attrib.pop("firmware", None)
+        type_el.set("machine", _default_i440fx_machine())
+        # Secure-boot SMM only makes sense with UEFI firmware.
+        features = root.find("./features")
+        if features is not None:
+            smm = features.find("./smm")
+            if smm is not None:
+                features.remove(smm)
+
+    for tag in ("loader", "nvram", "firmware"):
+        for e in os_el.findall(f"./{tag}"):
+            os_el.remove(e)
+
+    if bt == "uefi":
+        loader = ET.Element("loader", {"readonly": "yes", "type": "pflash"})
+        loader.text = OVMF_CODE
+        nvram = ET.Element("nvram", {"template": OVMF_VARS_TEMPLATE})
+        nvram.text = nvram_path
+        idx = list(os_el).index(type_el) + 1
+        os_el.insert(idx, loader)
+        os_el.insert(idx + 1, nvram)
+
+    # q35 needs a PCIe root controller; i440fx needs a plain PCI root.
+    # Drop ALL existing pci/sata controllers (incl. the pcie-root-port /
+    # pcie-to-pci-bridge / sata controllers libvirt auto-added for q35,
+    # which are invalid on i440fx and vice-versa) and insert a single root
+    # controller - libvirt re-adds any root ports/chips the new machine
+    # needs on define, and reassigns device PCI addresses.
+    devices = root.find("./devices")
+    if devices is not None:
+        want_model = "pcie-root" if bt == "uefi" else "pci-root"
+        insert_at = 0
+        for c in list(devices.findall("./controller")):
+            if c.get("type") in ("pci", "sata"):
+                insert_at = min(insert_at, list(devices).index(c)) if insert_at else list(devices).index(c)
+                devices.remove(c)
+        devices.insert(insert_at, ET.Element(
+            "controller", {"type": "pci", "index": "0", "model": want_model}))
+        if bt == "bios":
+            # libvirt auto-adds an itco watchdog for q35/UEFI domains;
+            # i440fx rejects it ("only part of q35 machine"). Libvirt
+            # re-adds it when switching back to UEFI.
+            for wd in list(devices.findall("./watchdog")):
+                if wd.get("model") == "itco":
+                    devices.remove(wd)
+        # Strip PCI/USB <address> assignments: slot layout differs between
+        # i440fx and q35, and libvirt reassigns them cleanly on define.
+        for parent in list(root.iter()):
+            for child in list(parent):
+                if child.tag == "address":
+                    parent.remove(child)
+
+    xml_str = ET.tostring(root, encoding="unicode", xml_declaration=True)
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", suffix=".xml", delete=False, dir="/tmp") as tf:
+        tf.write(xml_str)
+        tmp = tf.name
+    try:
+        _virsh("define", tmp, timeout=60)
+    finally:
+        try:
+            os.unlink(tmp)
+        except Exception:
+            pass
+
+
+def _get_machine_type(summary_root=None, name: str = "") -> Optional[str]:
+    import xml.etree.ElementTree as ET
+    root = summary_root
+    if root is None:
+        root = ET.fromstring(get_xml(name))
+    type_el = root.find("./os/type")
+    return type_el.get("machine") if type_el is not None else None
 
 
 def _set_boot_order(name: str, order: List[str]) -> None:
@@ -779,6 +959,8 @@ def summarize_vm(name: str) -> Dict[str, Any]:
         "autostart": autostart,
         "persistent": True,
         "boot_order": _get_boot_order(root),
+        "boot_type": _get_boot_type(root),
+        "machine": _get_machine_type(root),
     }
 
 
@@ -810,6 +992,11 @@ def edit_vm(name: str, spec: Dict[str, Any]) -> Dict[str, Any]:
             raise ValueError("Invalid VM name (letters, numbers, -, _, . only)")
         if running:
             raise ValueError("Cannot rename a running VM. Shut it down first, then edit the name.")
+    boot_type = None
+    if spec.get("boot_type") is not None:
+        boot_type = _normalize_boot_type(spec["boot_type"])
+        if boot_type != (current.get("boot_type") or "bios") and running:
+            raise ValueError("Cannot change boot type while the VM is running. Shut it down first, then change Boot type (BIOS/UEFI) here.")
     main_disk = next((d for d in current["disks"] if d["device"] != "cdrom" and d["source"]), None)
     disk_gb = spec.get("disk_gb")
     if disk_gb is not None and main_disk and main_disk.get("size_bytes"):
@@ -986,6 +1173,18 @@ def edit_vm(name: str, spec: Dict[str, Any]) -> Dict[str, Any]:
         else:
             _try(["attach-disk", name, staged_iso, "hda", "--type", "cdrom", "--mode", "readonly"],
                  f"ISO attached: {staged_iso}", "attach-disk")
+
+    # --- Boot type (BIOS ⇄ UEFI) - last, so it captures every other
+    # inactive-XML change above; requires the VM shut off (checked upfront).
+    if boot_type is not None and boot_type != (current.get("boot_type") or "bios"):
+        try:
+            _set_boot_type(final_name, boot_type)
+            if boot_type == "uefi":
+                results.append("Boot type set to UEFI (q35 + OVMF) - takes effect on next start. NOTE: this does not convert the guest disk; an OS installed in legacy BIOS/MBR mode still will not boot, and vice-versa.")
+            else:
+                results.append("Boot type set to BIOS (legacy SeaBIOS/i440fx) - takes effect on next start. NOTE: this does not convert the guest disk; an OS installed in UEFI/GPT mode (e.g. Home Assistant OS) will not boot under BIOS.")
+        except Exception as e:
+            warnings.append(f"boot type: {e}")
 
     return {"ok": True, "name": final_name, "results": results, "warnings": warnings}
 

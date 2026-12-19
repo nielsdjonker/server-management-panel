@@ -6,12 +6,12 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
 from .auth import ensure_admin
-from .routers import auth, system, docker, vms, apps, files as files_router, terminal, firewall as firewall_router
+from .routers import auth, system, docker, vms, apps, files as files_router, terminal, firewall as firewall_router, proxy as proxy_router
 
 BASE_DIR = Path(__file__).resolve().parent
 FRONTEND_DIR = BASE_DIR.parent.parent / "frontend"
 
-app = FastAPI(title="VoidServer Panel", version="0.1.2")
+app = FastAPI(title="VoidServer Panel", version="0.1.3")
 
 app.add_middleware(
     CORSMiddleware,
@@ -29,6 +29,7 @@ app.include_router(apps.router)
 app.include_router(files_router.router)
 app.include_router(terminal.router)
 app.include_router(firewall_router.router)
+app.include_router(proxy_router.router)
 
 
 @app.on_event("startup")

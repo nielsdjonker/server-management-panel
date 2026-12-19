@@ -15,7 +15,7 @@ const state = {
 
 // ---------- Remember where the user was (survives refresh) ----------
 const UI_STATE_KEY = 'panel.ui.v1';
-const VALID_PAGES = ['dashboard','apps','docker','vms','files','services','firewall','terminal'];
+const VALID_PAGES = ['dashboard','apps','docker','vms','proxy','files','services','firewall','terminal'];
 function loadUiState() {
   try { return JSON.parse(localStorage.getItem(UI_STATE_KEY) || '{}') || {}; } catch { return {}; }
 }
@@ -215,6 +215,7 @@ const pageMeta = {
   apps: { title: 'Apps & Game Servers', sub: 'Deploy and manage containerized websites and game servers' },
   docker: { title: 'Docker', sub: 'Containers and images on this host' },
   vms: { title: 'Virtual Machines', sub: 'KVM/libvirt virtual machines' },
+  proxy: { title: 'Proxy (domains)', sub: 'Caddy reverse proxy: domains/IPs → backends' },
   files: { title: 'Files', sub: 'Browse and manage server files' },
   services: { title: 'Services', sub: 'Systemd services on this host' },
   firewall: { title: 'Firewall', sub: 'UFW host firewall rules and ports' },
@@ -236,6 +237,7 @@ function navigate(page) {
   if (page === 'apps') loadApps();
   if (page === 'docker') loadDocker();
   if (page === 'vms') loadVMs();
+  if (page === 'proxy') loadProxy();
   if (page === 'files') initFiles();
   if (page === 'services') loadServices();
   if (page === 'firewall') loadFirewall();
@@ -548,6 +550,11 @@ async function openCreateAppModal() {
     </div>`;
 
   showModal('Create new app', `
+    <div class="form-row">
+      <label class="field"><span>App name</span><input type="text" id="new-app-name" placeholder="my-website" /></label>
+      <label class="field"><span>Host port</span><input type="number" id="new-app-port" placeholder="8081" /></label>
+    </div>
+    <label class="field"><span>Description (optional)</span><input type="text" id="new-app-desc" placeholder="What is this app for?" /></label>
     <div class="field">
       <span>Type</span>
       <div class="tabs" style="margin-bottom:0">
@@ -563,11 +570,6 @@ async function openCreateAppModal() {
       <div class="field"><span>Game server template</span></div>
       <div class="template-grid" id="templates-game">${game.map(renderTpl).join('')}</div>
     </div>
-    <div class="form-row">
-      <label class="field"><span>App name</span><input type="text" id="new-app-name" placeholder="my-website" /></label>
-      <label class="field"><span>Host port</span><input type="number" id="new-app-port" placeholder="8081" /></label>
-    </div>
-    <label class="field"><span>Description (optional)</span><input type="text" id="new-app-desc" placeholder="What is this app for?" /></label>
     <div id="create-extra-fields"></div>
     <div id="create-app-error" class="form-error" style="display:none"></div>
   `, `
@@ -1357,6 +1359,8 @@ async function openEditVM(name) {
   }
   const netOptions = networkOptionsHtml(currentNetCoded, netData.nets, netData.ifaces);
   window._editVmNetInitial = currentNetCoded;
+  const currentBootType = (s.boot_type === 'uefi') ? 'uefi' : 'bios';
+  window._editVmBootTypeInitial = currentBootType;
   const mainDisk = (s.disks || []).find(d => d.device !== 'cdrom') || {};
   const diskGb = mainDisk.size_bytes ? Math.round(mainDisk.size_bytes / (1024**3) * 10) / 10 : '';
   const isoCurrent = (s.cdrom && s.cdrom.source) || '';
@@ -1364,6 +1368,7 @@ async function openEditVM(name) {
     <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:14px;">
       <span class="badge ${running ? 'badge-green' : 'badge-gray'}">${esc(s.state || '')}</span>
       <span class="badge badge-blue">${esc((s.graphics && s.graphics.type) || 'no graphics')}${s.graphics && s.graphics.port ? ':' + esc(s.graphics.port) : ''}</span>
+      <span class="badge badge-blue">${esc(s.boot_type === 'uefi' ? 'UEFI' : 'BIOS')}</span>
       ${s.autostart ? '<span class="badge badge-green">autostart</span>' : ''}
     </div>
     <div class="notice notice-info" style="margin-bottom:14px">CPU/memory changes apply live (and for next boot) where possible. Rename requires the VM to be shut down. Disk can only grow here — grow the partition inside the guest afterwards.</div>
@@ -1380,14 +1385,14 @@ async function openEditVM(name) {
       <label class="field"><span>Memory (MB)</span><input type="number" id="editvm-mem" value="${esc(s.memory_mb ?? '')}" min="128" /></label>
       <label class="field"><span>vCPUs</span><input type="number" id="editvm-cpus" value="${esc(s.vcpus ?? '')}" min="1" max="64" /></label>
     </div>
+<label class="field"><span>Network</span>
+        <select id="editvm-net">${netOptions}</select>
+        <div class="field-hint">NAT = private virtual network · Bridge/macvtap = VM sits on your real LAN with its own IP (bypasses host firewall). Changing this replaces the first interface.</div></label>
     <div class="form-row">
       <label class="field"><span>Main disk size (GB)</span><input type="number" id="editvm-disk" value="${esc(diskGb)}" min="1" step="1" />
         <div class="field-hint">Current: ${mainDisk.size_bytes ? fmtBytes(mainDisk.size_bytes) : 'unknown'} (${esc(mainDisk.source || '')}) — grow only</div></label>
-      <label class="field"><span>Network</span>
-        <select id="editvm-net">${netOptions}</select>
-        <div class="field-hint">NAT = private virtual network · Bridge/macvtap = VM sits on your real LAN with its own IP (bypasses host firewall). Changing this replaces the first interface.</div></label>
     </div>
-    <label class="field"><span>Boot order</span>
+        <label class="field"><span>Boot order</span>
       <select id="editvm-boot">
         <option value="cdrom,hd,network" ${(s.boot_order || []).join(',') === 'cdrom,hd,network' ? 'selected' : ''}>CD-ROM first (installing)</option>
         <option value="hd,cdrom,network" ${(s.boot_order || []).join(',') === 'hd,cdrom,network' ? 'selected' : ''}>Hard disk first (installed OS)</option>
@@ -1395,6 +1400,12 @@ async function openEditVM(name) {
         <option value="cdrom,hd" ${(s.boot_order || []).join(',') === 'cdrom,hd' ? 'selected' : ''}>CD-ROM, then hard disk</option>
       </select>
       <div class="field-hint">Current: ${esc((s.boot_order || []).join(' → ') || 'unknown')}. Use CD-ROM first while installing, hard disk first once Ubuntu is installed.</div></label>
+    <label class="field"><span>Boot type (firmware)</span>
+      <select id="editvm-boottype" ${running ? 'disabled' : ''}>
+        <option value="bios" ${currentBootType === 'bios' ? 'selected' : ''}>BIOS (legacy SeaBIOS)</option>
+        <option value="uefi" ${currentBootType === 'uefi' ? 'selected' : ''}>UEFI (OVMF)</option>
+      </select>
+      <div class="field-hint">Current: ${currentBootType === 'uefi' ? 'UEFI' : 'BIOS'}${s.machine ? ' (' + esc(s.machine) + ')' : ''}. ${running ? 'Shut the VM down to change this.' : 'UEFI is required for GPT/EFI images like Home Assistant OS (under BIOS they hang at “Booting from Hard Disk…”). BIOS is for legacy MBR installs. Changing this does not convert the installed OS between BIOS/GPT and UEFI — the guest must have been installed in the matching mode.'}</div></label>
     <label class="field"><span>ISO path (CD-ROM)</span><input type="text" id="editvm-iso" value="${esc(isoCurrent)}" />
       <div class="field-hint">Leave unchanged to keep the current ISO. Clear the field completely to eject/detach. A new path is staged automatically so the hypervisor can read it.</div></label>
     <div id="editvm-error" class="form-error" style="display:none"></div>
@@ -1420,13 +1431,15 @@ async function submitEditVM(origName, running, isoCurrentEnc) {
     // Only send the network when the dropdown was actually changed - an
     // untouched dropdown must never re-apply (e.g. flip macvtap back to NAT).
     network: (() => { const v = $('editvm-net') ? $('editvm-net').value : null; return (v && v !== window._editVmNetInitial) ? v : null; })(),
+    // Same for boot type: only send when changed (backend also requires shut-off).
+    boot_type: (() => { const v = $('editvm-boottype') ? $('editvm-boottype').value : null; return (v && v !== window._editVmBootTypeInitial) ? v : null; })(),
   };
   // Only send iso changes: null = keep (handled by backend when key present but null), "" = detach
   if (isoVal === '') body.iso_path = isoCurrent ? '' : null;
   else if (isoVal !== isoCurrent) body.iso_path = isoVal;
   else body.iso_path = null;
 
-  if (!confirm('Apply these changes to VM "' + origName + '"?')) return;
+  if (!confirm('Apply these changes to VM "' + origName + '"?' + (body.boot_type ? '\n\nBoot type will change to ' + body.boot_type.toUpperCase() + '. The VM must be shut down (it is not running now) and the guest OS must have been installed in that boot mode, otherwise it will not boot.' : ''))) return;
   const btn = $('editvm-save-btn');
   if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
   try {
@@ -1473,14 +1486,6 @@ async function openCreateVMModal() {
   const netDataCreate = await fetchNetworkData();
   const netOptionsCreate = networkOptionsHtml('nat:default', netDataCreate.nets, netDataCreate.ifaces);
   showModal('Create virtual machine', `
-    <label class="field"><span>Source</span>
-      <div class="tabs" style="margin-bottom:0">
-        <button type="button" class="tab active" id="vm-mode-iso-tab" onclick="setVmCreateMode('iso')">Install from ISO</button>
-        <button type="button" class="tab" id="vm-mode-import-tab" onclick="setVmCreateMode('import')">Existing disk image (.qcow2 / .vdi)</button>
-      </div>
-    </label>
-    <div class="notice notice-info" id="vm-mode-iso-note" style="margin-bottom:14px">This uses <code>virt-install</code> and libvirt. You need an ISO image already on the server (upload it via the Files page, e.g. to <code>/home/voidserver/isos</code>). A new blank disk of the chosen size is created.</div>
-    <div class="notice notice-info" id="vm-mode-import-note" style="display:none; margin-bottom:14px">Boots an existing disk image you already have. <code>.qcow2</code> / <code>.raw</code> / <code>.img</code> are copied into the libvirt pool; <code>.vdi</code> / <code>.vmdk</code> are converted to qcow2 first. Upload the image via the Files page (big-file upload popup) if it isn't on the server yet. The image must contain a bootable OS.</div>
     <div class="form-row">
       <label class="field"><span>VM name *</span><input type="text" id="vm-name" placeholder="ubuntu-vm" /></label>
       <label class="field"><span>OS variant</span>
@@ -1492,11 +1497,25 @@ async function openCreateVMModal() {
       <label class="field"><span>Memory (MB)</span><input type="number" id="vm-mem" value="2048" min="256" /></label>
       <label class="field"><span>vCPUs</span><input type="number" id="vm-cpus" value="2" min="1" /></label>
     </div>
-    <div class="form-row">
-      <label class="field" id="field-vm-disk"><span>New disk size (GB)</span><input type="number" id="vm-disk" value="20" min="5" /></label>
-      <label class="field"><span>Network</span>
+    <label class="field"><span>Network</span>
         <select id="vm-net">${netOptionsCreate}</select>
         <div class="field-hint">NAT for normal use. Bridged/macvtap puts the VM directly on your LAN with its own IP (bypasses host firewall). Isolated has no outside network.</div></label>
+    <label class="field"><span>Boot type (firmware)</span>
+      <select id="vm-boottype">
+        <option value="bios" selected>BIOS (legacy SeaBIOS) — most ISO installs</option>
+        <option value="uefi">UEFI (OVMF) — Home Assistant OS &amp; other GPT/appliance images</option>
+      </select>
+      <div class="field-hint">Match this to the image: UEFI images hang at “Booting from Hard Disk…” under BIOS. You can change it later via Edit VM → Boot type (VM must be shut down).</div></label>
+    <label class="field"><span>Source</span>
+      <div class="tabs" style="margin-bottom:0">
+        <button type="button" class="tab active" id="vm-mode-iso-tab" onclick="setVmCreateMode('iso')">Install from ISO</button>
+        <button type="button" class="tab" id="vm-mode-import-tab" onclick="setVmCreateMode('import')">Existing disk image (.qcow2 / .vdi)</button>
+      </div>
+    </label>
+    <div class="notice notice-info" id="vm-mode-iso-note" style="margin-bottom:14px">This uses <code>virt-install</code> and libvirt. You need an ISO image already on the server (upload it via the Files page, e.g. to <code>/home/voidserver/isos</code>). A new blank disk of the chosen size is created.</div>
+    <div class="notice notice-info" id="vm-mode-import-note" style="display:none; margin-bottom:14px">Boots an existing disk image you already have. <code>.qcow2</code> / <code>.raw</code> / <code>.img</code> are copied into the libvirt pool; <code>.vdi</code> / <code>.vmdk</code> are converted to qcow2 first. Upload the image via the Files page (big-file upload popup) if it isn't on the server yet. The image must contain a bootable OS.</div>
+    <div class="form-row">
+      <label class="field" id="field-vm-disk"><span>New disk size (GB)</span><input type="number" id="vm-disk" value="20" min="5" /></label>
     </div>
     <div id="field-vm-iso-wrap">
       <label class="field"><span>ISO path on server *</span><input type="text" id="vm-iso" placeholder="/home/voidserver/isos/ubuntu.iso" />
@@ -1540,6 +1559,7 @@ async function submitCreateVM() {
     disk_gb: parseInt($('vm-disk').value, 10) || 20,
     mode,
     os_variant: $('vm-os').value.trim() || 'generic',
+    boot_type: ($('vm-boottype') && $('vm-boottype').value) || 'bios',
     network: $('vm-net').value || 'nat:default',
     graphics: 'vnc,listen=0.0.0.0',
   };
@@ -1568,6 +1588,141 @@ async function submitCreateVM() {
   } finally {
     btn.disabled = false; btn.textContent = 'Create VM';
   }
+}
+
+// ---------- Proxy (Caddy) ----------
+let _proxyHosts = [];
+
+async function loadProxy() {
+  let status = null;
+  try {
+    status = await api('/api/proxy/status');
+  } catch (e) {
+    $('proxy-status').innerHTML = '<strong>Could not load proxy status:</strong> ' + esc(e.message);
+  }
+  if (status) {
+    const b = status.backend || {};
+    const modeText = b.mode === 'docker' ? `Docker app (${esc(b.container || 'caddy-proxy')})`
+      : b.mode === 'native' ? `Native systemd service (${esc(b.service_state || 'unknown')})`
+      : 'not running';
+    const cls = status.admin_reachable ? 'notice-info' : 'notice-warn';
+    $('proxy-status').className = 'notice ' + cls;
+    $('proxy-status').style.marginBottom = '14px';
+    $('proxy-status').innerHTML = `<strong>Caddy:</strong> ${status.admin_reachable ? 'running' : 'not reachable'} via admin API (${esc(status.admin_api)}) · backend: ${modeText}` +
+      (status.admin_reachable ? '' : ' · Start the <code>caddy-proxy</code> app (Apps page) or the native <code>caddy</code> service, then Refresh.');
+  }
+  try {
+    const data = await api('/api/proxy/hosts');
+    _proxyHosts = data.hosts || [];
+  } catch { _proxyHosts = []; }
+  $('proxy-sub').textContent = _proxyHosts.length + ' host(s)';
+  renderProxyHosts(_proxyHosts);
+}
+
+function renderProxyHosts(hosts) {
+  const tbody = $('proxy-table').querySelector('tbody');
+  if (!hosts.length) {
+    tbody.innerHTML = '<tr><td colspan="5" class="table-empty">No proxy hosts yet. Click “+ New proxy host”, e.g. home.example.com → 192.168.2.55:8123 for Home Assistant.</td></tr>';
+    return;
+  }
+  const tlsLabel = { auto: 'Automatic HTTPS', internal: 'Internal HTTPS', off: 'Plain HTTP' };
+  tbody.innerHTML = hosts.map(h => `
+      <tr>
+        <td><div style="font-weight:500">${esc((h.domains || []).join(', '))}</div><div class="mono muted" style="font-size:11px">${esc(h.name || '')}</div></td>
+        <td class="mono">${esc(h.target || '-')}</td>
+        <td>${esc(tlsLabel[h.tls_mode] || h.tls_mode || 'auto')}</td>
+        <td>${h.enabled === false ? '<span class="badge badge-gray">Disabled</span>' : '<span class="badge badge-green">Enabled</span>'}</td>
+        <td class="actions-cell">
+          <button class="btn btn-small btn-secondary" onclick="openProxyHostModal('${esc(h.id)}')">Edit</button>
+          <button class="btn btn-small btn-ghost" onclick="toggleProxyHost('${esc(h.id)}', ${h.enabled === false ? 'true' : 'false'})">${h.enabled === false ? 'Enable' : 'Disable'}</button>
+          <button class="btn btn-small btn-danger" onclick="deleteProxyHost('${esc(h.id)}')">Delete</button>
+        </td>
+      </tr>`).join('');
+}
+
+function openProxyHostModal(id) {
+  const h = id ? (_proxyHosts.find(x => x.id === id) || {}) : {};
+  const isEdit = !!id;
+  showModal(isEdit ? 'Edit proxy host' : 'New proxy host', `
+    <label class="field"><span>Label (optional)</span><input type="text" id="proxy-name" value="${esc(h.name || '')}" placeholder="Home Assistant" />
+      <div class="field-hint">Just a name for the list; defaults to the first domain.</div></label>
+    <label class="field"><span>Domains / IPs *</span><input type="text" id="proxy-domains" value="${esc((h.domains || []).join(', '))}" placeholder="home.example.com, 192.168.2.55" />
+      <div class="field-hint">One or more, comma/space separated. Public names need DNS pointing at this server for automatic HTTPS; bare IPs/LAN names use Internal HTTPS.</div></label>
+    <label class="field"><span>Target (host:port) *</span><input type="text" id="proxy-target" value="${esc(h.target || '')}" placeholder="192.168.2.55:8123" />
+      <div class="field-hint">Backend to proxy to: a VM IP, 127.0.0.1:&lt;published port&gt; for containers/host services, or 127.0.0.1:8443 for this panel.</div></label>
+    <div class="form-row">
+      <label class="field"><span>TLS mode</span>
+        <select id="proxy-tls">
+          <option value="auto" ${(h.tls_mode || 'auto') === 'auto' ? 'selected' : ''}>Automatic HTTPS (Let's Encrypt)</option>
+          <option value="internal" ${h.tls_mode === 'internal' ? 'selected' : ''}>Internal HTTPS (LAN / IP, Caddy CA)</option>
+          <option value="off" ${h.tls_mode === 'off' ? 'selected' : ''}>Plain HTTP</option>
+        </select></label>
+      <label class="field"><span>Enabled</span>
+        <select id="proxy-enabled">
+          <option value="true" ${h.enabled === false ? '' : 'selected'}>Enabled</option>
+          <option value="false" ${h.enabled === false ? 'selected' : ''}>Disabled</option>
+        </select></label>
+      <label class="field"><span>X-Forwarded-For</span>
+        <select id="proxy-strip">
+          <option value="false" ${h.strip_forwarded ? '' : 'selected'}>Send real client IP</option>
+          <option value="true" ${h.strip_forwarded ? 'selected' : ''}>Strip it (HAOS landing page)</option>
+        </select>
+        <div class="field-hint">Strip only if the backend returns 400 for forwarded headers (HAOS before onboarding).</div></label>
+    </div>
+    <div id="proxy-error" class="form-error" style="display:none"></div>
+  `, `
+    <button class="btn btn-ghost" onclick="hideModal(true)">Cancel</button>
+    <button class="btn btn-primary" id="proxy-save-btn" onclick="submitProxyHost(${isEdit ? "'" + id + "'" : 'null'})">${isEdit ? 'Save changes' : 'Create & apply'}</button>
+  `);
+}
+
+async function submitProxyHost(id) {
+  const err = $('proxy-error');
+  if (err) err.style.display = 'none';
+  const body = {
+    name: $('proxy-name').value.trim() || null,
+    domains: $('proxy-domains').value.trim(),
+    target: $('proxy-target').value.trim(),
+    tls_mode: $('proxy-tls').value,
+    enabled: $('proxy-enabled').value === 'true',
+    strip_forwarded: $('proxy-strip') ? $('proxy-strip').value === 'true' : false,
+  };
+  if (!body.domains || !body.target) {
+    if (err) { err.textContent = 'Domains/IPs and target (host:port) are required.'; err.style.display = 'block'; }
+    return;
+  }
+  const btn = $('proxy-save-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Applying…'; }
+  try {
+    const res = await api(id ? '/api/proxy/hosts/' + encodeURIComponent(id) + '/edit' : '/api/proxy/hosts',
+      { method: 'POST', body: JSON.stringify(body) });
+    toast('Proxy host ' + (id ? 'updated' : 'created') + ' — Caddy reloaded', 'success');
+    hideModal(true);
+    loadProxy();
+    if ((res.warnings || []).length) toast(res.warnings.join(' '), 'error');
+  } catch (e) {
+    if (err) { err.textContent = e.message; err.style.display = 'block'; }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = id ? 'Save changes' : 'Create & apply'; }
+  }
+}
+
+async function toggleProxyHost(id, enabled) {
+  try {
+    await api('/api/proxy/hosts/' + encodeURIComponent(id) + '/edit', { method: 'POST', body: JSON.stringify({ enabled }) });
+    toast('Proxy host ' + (enabled ? 'enabled' : 'disabled'), 'success');
+    loadProxy();
+  } catch (e) { toast('Failed: ' + e.message, 'error'); }
+}
+
+async function deleteProxyHost(id) {
+  const h = _proxyHosts.find(x => x.id === id);
+  if (!confirm('Delete proxy host "' + ((h && h.name) || id) + '"? The domain will stop being proxied on next apply.')) return;
+  try {
+    await api('/api/proxy/hosts/' + encodeURIComponent(id) + '/delete', { method: 'POST', body: '{}' });
+    toast('Proxy host deleted', 'success');
+    loadProxy();
+  } catch (e) { toast('Failed: ' + e.message, 'error'); }
 }
 
 // ---------- Files ----------

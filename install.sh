@@ -223,6 +223,12 @@ if [ "$SKIP_APT" -eq 0 ]; then
     libvirt-daemon-system libvirt-clients virtinst \
     bridge-utils osinfo-db-tools \
     ufw curl git avahi-daemon
+  # Reverse proxy (panel Proxy page). Best-effort: the panel also supports
+  # running Caddy as the bundled caddy-proxy Docker app if the distro has
+  # no caddy package, so a failure here must not abort the install.
+  log "Installing Caddy (reverse proxy)..."
+  run_root apt-get install -y caddy || warn "caddy package not available on this distro - the panel will use the caddy-proxy Docker app instead."
+  run_root systemctl enable caddy >/dev/null 2>&1 || true
 else
   warn "Skipping apt (--skip-apt). Docker/libvirt must already be installed."
 fi
@@ -244,7 +250,7 @@ log "Installing restricted sudo rules for the panel user..."
 SUDOERS_TMP="$(mktemp)"
 cat > "$SUDOERS_TMP" <<EOF
 # SMPV2 panel: only the exact commands the panel itself runs as root.
-$PANEL_USER ALL=(root) NOPASSWD: /usr/bin/systemctl start *, /usr/bin/systemctl stop *, /usr/bin/systemctl restart *, /usr/bin/systemctl enable *, /usr/bin/systemctl disable *, /usr/bin/systemctl is-active *, /usr/bin/virt-install *, /usr/bin/cp *, /usr/bin/chown *, /usr/bin/mkdir *, /usr/bin/chmod *, /usr/bin/install *, /usr/bin/qemu-img *, /usr/sbin/ufw *, /usr/bin/test *, /usr/bin/find *, /usr/bin/rm *
+$PANEL_USER ALL=(root) NOPASSWD: /usr/bin/systemctl start *, /usr/bin/systemctl stop *, /usr/bin/systemctl restart *, /usr/bin/systemctl enable *, /usr/bin/systemctl disable *, /usr/bin/systemctl is-active *, /usr/bin/virt-install *, /usr/bin/cp *, /usr/bin/chown *, /usr/bin/mkdir *, /usr/bin/chmod *, /usr/bin/install *, /usr/bin/qemu-img *, /usr/sbin/ufw *, /usr/bin/test *, /usr/bin/find *, /usr/bin/rm *, /usr/bin/caddy validate *, /usr/bin/caddy reload *, /usr/bin/caddy adapt *, /usr/bin/caddy fmt *
 EOF
 run_root install -m 440 "$SUDOERS_TMP" /etc/sudoers.d/server-panel
 rm -f "$SUDOERS_TMP"

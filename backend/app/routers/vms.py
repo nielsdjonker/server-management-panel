@@ -24,6 +24,7 @@ class CreateVM(BaseModel):
     disk_image_path: Optional[str] = None  # .qcow2/.vdi/.img/.raw/.vmdk for import mode
     target_disk_gb: Optional[int] = None  # optional: grow imported disk to at least this many GiB
     os_variant: str = "generic"
+    boot_type: Optional[str] = "bios"  # bios (legacy SeaBIOS) | uefi (OVMF, e.g. HAOS/appliance images)
     network: str = "default"
     graphics: str = "vnc,listen=0.0.0.0"
     disk_path: Optional[str] = None
@@ -66,6 +67,7 @@ class EditVM(BaseModel):
     disk_gb: Optional[int] = None
     iso_path: Optional[str] = None  # None=leave, ""=detach, else path (staged automatically)
     boot_order: Optional[list] = None  # e.g. ["cdrom", "hd", "network"]
+    boot_type: Optional[str] = None  # bios | uefi; None = leave unchanged. Change requires the VM shut off
     network: Optional[str] = None  # coded: nat:<net> | isolated:<net> | bridge:<dev> | macvtap:<iface> | none
 
 

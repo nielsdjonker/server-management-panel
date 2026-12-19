@@ -110,7 +110,12 @@ button per container:
 - **Edit** button: rename (shut off), memory/vCPUs (live + next boot),
   autostart, disk grow (grow the partition in the guest afterwards),
   ISO attach/eject (auto-staged so the hypervisor can read it), boot order,
-  and **network dropdown** (below)
+  **boot type** (BIOS/SeaBIOS ⇄ UEFI/OVMF — shut the VM down first; switches
+  i440fx ⇄ q35 + firmware and reassigns PCI slots, but does not convert the
+  guest disk between MBR and GPT), and **network dropdown** (below)
+- **Create** also has a **Boot type** dropdown: pick **UEFI** for GPT/EFI
+  appliance images (e.g. Home Assistant OS) — under BIOS they hang at
+  “Booting from Hard Disk…”. Default BIOS suits most ISO installs.
 - **Network types:** NAT virtual networks, isolated networks, existing
   bridges, **macvtap on a physical NIC** (VM gets a real LAN IP from your
   router — pingable/SSH-able directly from your laptop), or none.
@@ -121,6 +126,26 @@ button per container:
 - **Console:** in-browser VNC (noVNC is vendored locally — no CDN needed on
   the viewing device). VM must be running with VNC graphics.
 - Networks/storage-pool overview; OS-variant picker (osinfo-db)
+
+### Proxy (Caddy reverse proxy)
+- **Proxy page:** map domains/IPs → backends (`host:port`) on ports 80/443 —
+  a VM's LAN IP (e.g. Home Assistant), `127.0.0.1:<published port>` for
+  containers/host services, or the panel itself (`127.0.0.1:8443`). CRUD with
+  enable/disable; duplicates are rejected. Every change regenerates the
+  Caddyfile, validates it with Caddy, and applies it live via Caddy's
+  loopback-only admin API (`127.0.0.1:2019`) — no restart.
+- **TLS modes:** Automatic HTTPS (Let's Encrypt; domain DNS must point at
+  this host), Internal HTTPS (Caddy's local CA for LAN names/bare IPs —
+  devices must trust that CA), or Plain HTTP.
+- **Provisioning:** `install.sh` installs the native `caddy` systemd service
+  when the distro has the package. The panel also supports Caddy running as
+  the bundled `caddy-proxy` Docker app (host networking — binds host 80/443
+  exactly like the native service), which is how the reference host runs it
+  (it replaced a previous Nginx Proxy Manager app, whose data dir is kept
+  untouched so it can be restarted to roll back — just stop one before
+  starting the other, they share 80/443).
+- The panel manages hosts/config only — DNS records themselves are yours
+  (router, registrar, or split-DNS for LAN names).
 
 ### Files
 Browse/upload/download/edit/rename/delete within configured roots
@@ -173,7 +198,8 @@ sudo ufw status
 - Keep the panel on your LAN or behind a VPN. Don't expose `8443` directly
   to the internet; put it behind your existing reverse proxy (e.g. Nginx
   Proxy Manager on another host) with HTTPS if you need remote access.
-  (SMPV2 intentionally has no built-in proxy manager — use your NPM.)
+  (SMPV2 has a built-in Caddy reverse proxy — see Proxy above. Use it, or
+  your external NPM, but not both on 80/443 at once.)
 - Sudo is restricted to the exact commands the panel runs
   (`/etc/sudoers.d/server-panel`, validated with `visudo`). Keep it narrow.
 - Bridged/macvtap VMs sit directly on your LAN and bypass UFW — only bridge
@@ -188,6 +214,11 @@ sudo ufw status
   finished) or boot order is wrong. Edit → Boot order = CD-ROM first with an
   ISO attached to (re)install; after installation completes, switch to
   Hard-disk first. Verify with the console screenshot/logs.
+- **VM stuck at “Booting from Hard Disk…” (SeaBIOS):** firmware mismatch —
+  the image is UEFI/GPT (e.g. Home Assistant OS) but the VM is BIOS.
+  Shut the VM down, then Edit → Boot type = **UEFI**, and start again.
+  (Legacy MBR images conversely need BIOS. The toggle does not convert
+  the guest disk, so the OS must have been installed in the chosen mode.)
 - **Can't ping/sreach a VM from your laptop, but the VM can ping out:**
   it's on NAT (`192.168.122.x`, no inbound route). Switch Edit → Network to
   **Macvtap — `<your NIC>`** (shut the VM down first), start it, and use the

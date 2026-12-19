@@ -829,3 +829,13 @@ body {
 .toast { background: linear-gradient(160deg, #1e1b3d, #100e22); border-color: rgba(167,139,250,.45); box-shadow: 0 12px 34px rgba(0,0,0,.5); }
 .host-pill { background: rgba(16,14,34,.8); border-color: rgba(139,92,246,.35); }
 code { background: rgba(76,29,149,.35); color: #ddd6fe; }
+
+/* Sidebar group labels (logical ordering) */
+.nav-label {
+  padding: 16px 12px 5px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
