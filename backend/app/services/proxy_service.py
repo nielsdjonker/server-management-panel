@@ -210,9 +210,19 @@ def get_settings() -> Dict[str, Any]:
     """Public settings view — the Cloudflare token itself is never returned."""
     raw = _load_settings_raw()
     token = str(raw.get("cloudflare_token") or "")
+    email = str(raw.get("acme_email") or "")
+    # Email is returned masked only (like the token): the UI leaves the field
+    # blank to keep the saved address, and fills it only to change it.
+    email_hint = ""
+    if "@" in email:
+        local, domain = email.split("@", 1)
+        email_hint = (local[:1] + "***@" + domain) if local else ("***@" + domain)
+    elif email:
+        email_hint = "…" + email[-4:]
     return {
         "backend": raw.get("backend") if raw.get("backend") in PROXY_BACKENDS else "caddy",
-        "acme_email": str(raw.get("acme_email") or ""),
+        "acme_email_set": bool(email),
+        "acme_email_hint": email_hint,
         "wildcard_domain": str(raw.get("wildcard_domain") or ""),
         "cloudflare_token_set": bool(token),
         "cloudflare_token_hint": ("…" + token[-4:]) if len(token) >= 4 else "",

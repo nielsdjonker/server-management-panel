@@ -1669,8 +1669,10 @@ async function loadProxy() {
       : 'not running';
     const selected = status.selected_backend || (status.settings && status.settings.backend) || 'caddy';
     if ($('proxy-backend')) $('proxy-backend').value = selected;
-    if ($('proxy-acme-email') && document.activeElement !== $('proxy-acme-email'))
-      $('proxy-acme-email').value = (status.settings && status.settings.acme_email) || '';
+    if ($('proxy-email-hint') && status.settings)
+      $('proxy-email-hint').textContent = status.settings.acme_email_set
+        ? `Saved email (${status.settings.acme_email_hint}). Leave blank to keep it, type a new address to change it.`
+        : 'No email saved yet. Enter the address Traefik should register with Let\'s Encrypt.';
     if ($('proxy-wildcard') && document.activeElement !== $('proxy-wildcard'))
       $('proxy-wildcard').value = (status.settings && status.settings.wildcard_domain) || '';
     if ($('proxy-cf-token-hint') && status.settings)
@@ -1702,12 +1704,23 @@ async function loadProxy() {
   renderProxyHosts(_proxyHosts);
 }
 
+function toggleProxySettings() {
+  const panel = $('proxy-settings-panel');
+  if (!panel) return;
+  const opening = panel.style.display === 'none';
+  panel.style.display = opening ? '' : 'none';
+  if (opening) loadProxy();
+}
+
 async function saveProxySettings(clearToken) {
   const body = {
     backend: $('proxy-backend').value,
-    acme_email: $('proxy-acme-email').value.trim(),
     wildcard_domain: $('proxy-wildcard').value.trim(),
   };
+  // Like the Cloudflare token: blank email = keep the saved one, only send
+  // it when the user actually typed a (new) address.
+  const email = $('proxy-acme-email').value.trim();
+  if (email) body.acme_email = email;
   if (clearToken) body.clear_cloudflare_token = true;
   else {
     const tok = $('proxy-cf-token').value.trim();
@@ -1716,6 +1729,7 @@ async function saveProxySettings(clearToken) {
   try {
     const res = await api('/api/proxy/settings', { method: 'POST', body: JSON.stringify(body) });
     $('proxy-cf-token').value = '';
+    $('proxy-acme-email').value = '';
     toast('Proxy settings saved (' + body.backend + ')' + (res.applied ? ' — config applied' : ''), 'success');
     if ((res.warnings || []).length) toast(res.warnings.join(' '), 'error');
     loadProxy();
