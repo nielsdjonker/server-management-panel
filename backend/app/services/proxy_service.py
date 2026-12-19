@@ -306,7 +306,16 @@ def generate_traefik_dynamic(hosts: Optional[List[Dict[str, Any]]] = None) -> Di
                 "passHostHeader": True,
             }
         }
-    return {"http": {"routers": routers, "services": services, "middlewares": middlewares}}
+    # Traefik's file provider rejects empty top-level elements ("middlewares
+    # cannot be a standalone element") — omit any section with no entries.
+    http: Dict[str, Any] = {}
+    if routers:
+        http["routers"] = routers
+    if services:
+        http["services"] = services
+    if middlewares:
+        http["middlewares"] = middlewares
+    return {"http": http}
 
 
 def generate_traefik_static(settings: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -352,7 +361,7 @@ def _yaml_dump(data: Any) -> str:
 
 
 def _traefik_dirs() -> Dict[str, Path]:
-    app_dir = APPS_DIR / TRAEFIK_APP
+    app_dir = _find_traefik_app_dir()
     return {
         "app": app_dir,
         "static": app_dir / "traefik.yml",
@@ -448,6 +457,31 @@ def _admin_ok() -> bool:
         return False
 
 
+def _find_traefik_app_dir() -> Path:
+    """The panel app may be named anything (user created it as 'traefik').
+
+    Prefer the canonical traefik-proxy dir, then 'traefik', then any app
+    folder whose compose installs the traefik image / traefik-proxy container.
+    """
+    for cand in (TRAEFIK_APP, "traefik"):
+        p = APPS_DIR / cand
+        if (p / "docker-compose.yml").exists():
+            return p
+    try:
+        for p in sorted(APPS_DIR.iterdir()):
+            compose = p / "docker-compose.yml"
+            if compose.is_file():
+                try:
+                    text = compose.read_text(errors="ignore")
+                except OSError:
+                    continue
+                if "traefik" in text.lower() and ("image:" in text or "container_name" in text):
+                    return p
+    except OSError:
+        pass
+    return APPS_DIR / TRAEFIK_APP
+
+
 def _detect_traefik() -> Dict[str, Any]:
     container = None
     if shutil.which("docker"):
@@ -458,7 +492,9 @@ def _detect_traefik() -> Dict[str, Any]:
             container = names[0] if names else None
         except Exception:
             pass
-    app_dir = APPS_DIR / TRAEFIK_APP
+    app_dir = _find_traefik_app_dir()
+    if not (app_dir / "docker-compose.yml").exists():
+        app_dir = APPS_DIR / TRAEFIK_APP
     return {
         "mode": "docker" if container else ("installed" if app_dir.exists() else "none"),
         "container": container,

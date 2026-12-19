@@ -190,6 +190,12 @@ def create_app(spec: Dict[str, Any]):
             continue  # refuse path traversal from template files
         fp.parent.mkdir(parents=True, exist_ok=True)
         fp.write_text(content)
+        if rel.endswith("/acme.json") or rel.endswith("traefik.env"):
+            try:
+                import os as _os
+                _os.chmod(fp, 0o600)
+            except OSError:
+                pass
 
     (p / "app.json").write_text(json.dumps(meta, indent=2))
     return get_app(name)
@@ -650,7 +656,6 @@ log:
 http:
   routers: {}
   services: {}
-  middlewares: {}
 """
         files["traefik.env"] = "# Written by the panel when a Cloudflare token is set on the Proxy page.\nCF_DNS_API_TOKEN=\n"
         files["letsencrypt/acme.json"] = "{}\n"
