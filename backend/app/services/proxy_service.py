@@ -129,6 +129,9 @@ def _validate_host(spec: Dict[str, Any], exclude_id: Optional[str] = None) -> Di
         # header upstream works around landing-page stage; for a finished
         # HA Core, prefer adding this host to HA's trusted_proxies instead.
         "strip_forwarded": bool(spec.get("strip_forwarded", False)),
+        # Backend itself speaks HTTPS (e.g. Crafty/Syncthing self-signed
+        # panels): forward https:// with certificate verification skipped.
+        "backend_https": bool(spec.get("backend_https", False)),
     }
 
 
@@ -216,6 +219,7 @@ def generate_traefik_dynamic(hosts: Optional[List[Dict[str, Any]]] = None) -> Di
     routers: Dict[str, Any] = {}
     services: Dict[str, Any] = {}
     middlewares: Dict[str, Any] = {}
+    servers_transports: Dict[str, Any] = {}
     used: Dict[str, int] = {}
 
     def unique_slug(base: str) -> str:
@@ -246,12 +250,14 @@ def generate_traefik_dynamic(hosts: Optional[List[Dict[str, Any]]] = None) -> Di
             middlewares[mw] = {"headers": {"customRequestHeaders": {"X-Forwarded-For": ""}}}
             router["middlewares"] = [mw]
         routers[slug] = router
-        services[slug] = {
-            "loadBalancer": {
-                "servers": [{"url": f"http://{h.get('target')}"}],
-                "passHostHeader": True,
-            }
-        }
+        lb: Dict[str, Any] = {"passHostHeader": True}
+        if h.get("backend_https"):
+            servers_transports["insecurebackend"] = {"insecureSkipVerify": True}
+            lb["servers"] = [{"url": f"https://{h.get('target')}"}]
+            lb["serversTransport"] = "insecurebackend@file"
+        else:
+            lb["servers"] = [{"url": f"http://{h.get('target')}"}]
+        services[slug] = {"loadBalancer": lb}
     # Traefik's file provider rejects empty top-level elements ("middlewares
     # cannot be a standalone element") — omit any section with no entries.
     http: Dict[str, Any] = {}
@@ -261,6 +267,8 @@ def generate_traefik_dynamic(hosts: Optional[List[Dict[str, Any]]] = None) -> Di
         http["services"] = services
     if middlewares:
         http["middlewares"] = middlewares
+    if servers_transports:
+        http["serversTransports"] = servers_transports
     return {"http": http}
 
 
@@ -461,7 +469,7 @@ def edit_host(host_id: str, spec: Dict[str, Any]) -> Dict[str, Any]:
     if idx is None:
         raise FileNotFoundError("Proxy host not found")
     merged = dict(hosts[idx])
-    for key in ("name", "domains", "target", "tls_mode", "enabled", "strip_forwarded"):
+    for key in ("name", "domains", "target", "tls_mode", "enabled", "strip_forwarded", "backend_https"):
         if spec.get(key) is not None:
             merged[key] = spec[key]
     host = _validate_host(merged, exclude_id=host_id)

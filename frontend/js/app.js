@@ -1797,6 +1797,9 @@ function openProxyHostModal(id) {
         </select>
         <div class="field-hint">Strip only if the backend returns 400 for forwarded headers (HAOS before onboarding).</div></label>
     </div>
+    <label style="display:flex; gap:10px; align-items:center; margin:4px 0 10px;">
+      <input type="checkbox" id="proxy-backend-https" ${h.backend_https ? 'checked' : ''} /> Backend itself is HTTPS (e.g. Crafty/Syncthing panel with self-signed cert — Traefik will skip verifying it)
+    </label>
     <div id="proxy-error" class="form-error" style="display:none"></div>
   `, `
     <button class="btn btn-ghost" onclick="hideModal(true)">Cancel</button>
@@ -1814,6 +1817,7 @@ async function submitProxyHost(id) {
     tls_mode: $('proxy-tls').value,
     enabled: $('proxy-enabled').value === 'true',
     strip_forwarded: $('proxy-strip') ? $('proxy-strip').value === 'true' : false,
+    backend_https: $('proxy-backend-https') ? $('proxy-backend-https').checked : false,
   };
   if (!body.domains || !body.target) {
     if (err) { err.textContent = 'Domains/IPs and target (host:port) are required.'; err.style.display = 'block'; }

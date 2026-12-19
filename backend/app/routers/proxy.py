@@ -15,6 +15,7 @@ class ProxyHostIn(BaseModel):
     tls_mode: Optional[str] = "auto"  # auto | internal | off
     enabled: Optional[bool] = True
     strip_forwarded: Optional[bool] = False  # strip X-Forwarded-For upstream (e.g. HAOS landing page)
+    backend_https: Optional[bool] = False  # backend itself speaks HTTPS (self-signed ok)
 
 
 class ProxyHostEdit(BaseModel):
@@ -24,6 +25,7 @@ class ProxyHostEdit(BaseModel):
     tls_mode: Optional[str] = None
     enabled: Optional[bool] = None
     strip_forwarded: Optional[bool] = None
+    backend_https: Optional[bool] = None
 
 
 @router.get("/status")

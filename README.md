@@ -261,6 +261,12 @@ on port 80 with a valid public A/AAAA record.
   resolver above) or *Plain HTTP*. The former Caddy-only "internal CA"
   mode is gone; legacy hosts saved with it fall back to Automatic HTTPS
   with a warning in the panel response.
+- **HTTPS backends (e.g. Crafty Controller):** tick *“Backend itself is
+  HTTPS”* on the proxy host — Traefik then forwards `https://` to the
+  target and skips verifying its (typically self-signed) certificate,
+  while still presenting your valid Let's Encrypt cert to clients.
+  Without this, an HTTPS-only backend behind a plain-HTTP router
+  404s/502s (the entrypoint redirects to HTTPS, where no router matches).
 - **Docker-label discovery:** Traefik also watches Docker
   (`providers.docker`, `exposedByDefault=false`). Containers labelled
   `traefik.enable=true` plus `Host(...)`/entrypoint/port labels are
