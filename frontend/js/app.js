@@ -430,8 +430,12 @@ function renderApps() {
   const plainContainers = (state.containers || []).filter(c => c.name && !managed.has(c.name));
 
   const items = [];
-  if (filter === 'all' || filter === 'website' || filter === 'game') {
-    apps.filter(a => filter === 'all' ? true : a.kind === filter)
+  if (filter === 'all' || filter === 'website' || filter === 'game' || filter === 'docker') {
+    apps.filter(a => {
+        if (filter === 'all') return true;
+        if (filter === 'docker') return a.kind === 'docker';
+        return a.kind === filter;
+      })
         .forEach(a => items.push({ type: 'app', app: a }));
   }
   if (filter === 'all' || filter === 'docker') {
@@ -498,8 +502,8 @@ function containerCard(c) {
 
 function appCard(app) {
   const icon = (app.name || 'A').slice(0,1).toUpperCase();
-  const kindLabel = app.kind === 'game' ? 'Game server' : 'Website';
-  const isWeb = app.kind !== 'game';
+  const kindLabel = app.kind === 'game' ? 'Game server' : app.kind === 'docker' ? 'Docker container' : 'Website';
+  const isWeb = app.kind === 'website';
   const url = isWeb ? `http://${location.hostname}:${app.port}/` : null;
   return `
     <div class="app-card">
@@ -549,9 +553,21 @@ async function openAppDetails(name) {
     const composeEsc = esc(app.compose || '');
     showModal(`Manage: ${app.name}`, `
       <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:16px;">
-        <span class="badge ${app.kind === 'game' ? 'badge-blue' : 'badge-green'}">${app.kind === 'game' ? 'Game server' : 'Website'}</span>
+        <span class="badge ${app.kind === 'game' ? 'badge-blue' : app.kind === 'docker' ? 'badge-gray' : 'badge-green'}">${app.kind === 'game' ? 'Game server' : app.kind === 'docker' ? 'Docker container' : 'Website'}</span>
         ${appStatusBadge(app.status)}
         <span class="badge badge-gray">Port ${esc(app.port)}</span>
+      </div>
+      <div class="field">
+        <span>Type (reassign classification)</span>
+        <div style="display:flex; gap:8px; align-items:flex-start;">
+          <select id="app-kind-select" style="flex:1">
+            <option value="website" ${app.kind === 'website' ? 'selected' : ''}>Website</option>
+            <option value="game" ${app.kind === 'game' ? 'selected' : ''}>Game server</option>
+            <option value="docker" ${app.kind === 'docker' ? 'selected' : ''}>Docker container</option>
+          </select>
+          <button type="button" class="btn btn-secondary" onclick="saveAppKind('${esc(name)}')">Save type</button>
+        </div>
+        <div class="field-hint">Only changes how this tile is labelled/filtered on the Apps page (plain Docker containers are always “Docker”).</div>
       </div>
       <div class="field">
         <span>App directory</span>
@@ -585,6 +601,16 @@ async function openAppDetails(name) {
   } catch (e) {
     toast('Failed to load app: ' + e.message, 'error');
   }
+}
+
+async function saveAppKind(name) {
+  const kind = $('app-kind-select').value;
+  try {
+    await api(`/api/apps/${encodeURIComponent(name)}/kind`, { method: 'POST', body: JSON.stringify({ kind }) });
+    toast('Type set to ' + kind, 'success');
+    loadApps();
+    openAppDetails(name);
+  } catch (e) { toast('Failed: ' + e.message, 'error'); }
 }
 
 async function saveCompose(name) {
@@ -655,7 +681,7 @@ async function openCreateAppModal() {
   showModal('Create new app', `
     <div class="form-row">
       <label class="field"><span>App name</span><input type="text" id="new-app-name" placeholder="my-website" /></label>
-      <label class="field"><span>Host port</span><input type="number" id="new-app-port" placeholder="8081" /></label>
+      <label class="field" id="new-app-port-field"><span>Host port</span><input type="number" id="new-app-port" placeholder="8081" /></label>
     </div>
     <label class="field"><span>Description (optional)</span><input type="text" id="new-app-desc" placeholder="What is this app for?" /></label>
     <div class="field">
@@ -663,7 +689,28 @@ async function openCreateAppModal() {
       <div class="tabs" style="margin-bottom:0">
         <button type="button" class="tab active" id="create-kind-website" onclick="setCreateKind('website')">Website</button>
         <button type="button" class="tab" id="create-kind-game" onclick="setCreateKind('game')">Game server</button>
+        <button type="button" class="tab" id="create-kind-import" onclick="setCreateKind('import')">Import compose .yml</button>
       </div>
+    </div>
+    <div id="template-section-import" style="display:none">
+      <p class="muted" style="margin-top:0">Paste a <code>docker-compose.yml</code>, upload one from this device, or load one already on the server. It becomes a managed app like any other (name/description above are reused; host port comes from the compose file).</p>
+      <div class="field">
+        <span>docker-compose.yml / .yaml</span>
+        <textarea id="import-compose" class="code-editor" style="min-height:240px" placeholder="services:&#10;  web:&#10;    image: nginx:latest&#10;    ports:&#10;      - &quot;8080:80&quot;"></textarea>
+      </div>
+      <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-bottom:10px;">
+        <label class="btn btn-secondary" style="cursor:pointer">Upload .yml from this device
+          <input type="file" id="import-file-input" accept=".yml,.yaml,text/yaml,application/yaml" style="display:none" onchange="onComposeFileChosen(this)" />
+        </label>
+        <span class="muted" id="import-file-name" style="font-size:12px;"></span>
+      </div>
+      <div class="form-row">
+        <label class="field"><span>…or load from server path</span><input type="text" id="import-path" placeholder="/home/voidserver/docker-compose.yml" /></label>
+        <div class="field"><span>&nbsp;</span><button type="button" class="btn btn-secondary" onclick="loadComposeFromServer()">Load from server</button></div>
+      </div>
+      <label style="display:flex; gap:10px; align-items:center; margin:4px 0 10px;">
+        <input type="checkbox" id="import-autostart" /> Start it right after importing (docker compose up -d --build)
+      </label>
     </div>
     <div id="template-section-website">
       <div class="field"><span>Website template</span></div>
@@ -685,11 +732,18 @@ async function openCreateAppModal() {
   if (first) selectTemplate(first);
 }
 
+let createKind = 'website';
 function setCreateKind(kind) {
+  createKind = kind;
   $('create-kind-website').classList.toggle('active', kind === 'website');
   $('create-kind-game').classList.toggle('active', kind === 'game');
+  $('create-kind-import').classList.toggle('active', kind === 'import');
   $('template-section-website').style.display = kind === 'website' ? 'block' : 'none';
   $('template-section-game').style.display = kind === 'game' ? 'block' : 'none';
+  $('template-section-import').style.display = kind === 'import' ? 'block' : 'none';
+  const pf = $('new-app-port-field'); if (pf) pf.style.display = kind === 'import' ? 'none' : '';
+  const btn = $('create-app-btn'); if (btn) btn.textContent = kind === 'import' ? 'Import & create app' : 'Create app';
+  if (kind === 'import') return;
   // select first of kind
   const first = document.querySelector(`#template-section-${kind} .template-option`);
   if (first) selectTemplate(first);
@@ -752,6 +806,20 @@ async function submitCreateApp() {
   const err = $('create-app-error');
   err.style.display = 'none';
   if (!name) { err.textContent = 'App name is required.'; err.style.display = 'block'; return; }
+  if (createKind === 'import') {
+    const compose = $('import-compose') ? $('import-compose').value : '';
+    if (!compose.trim()) { err.textContent = 'Compose content is empty - paste YAML, upload a file, or load one from the server.'; err.style.display = 'block'; return; }
+    const btn = $('create-app-btn'); btn.disabled = true; btn.textContent = 'Importing…';
+    try {
+      const res = await api('/api/apps/import', { method: 'POST', body: JSON.stringify({
+        name, compose, description, autostart: $('import-autostart').checked }) });
+      toast(res.autostart_error ? ('Imported, but start failed: ' + res.autostart_error) : ('App imported: ' + (res.name || name)), res.autostart_error ? 'warn' : 'success');
+      hideModal(true);
+      loadApps(); loadDocker();
+    } catch (e) { err.textContent = e.message; err.style.display = 'block'; }
+    finally { btn.disabled = false; btn.textContent = 'Import & create app'; }
+    return;
+  }
   if (!selectedTemplate) { err.textContent = 'Select a template.'; err.style.display = 'block'; return; }
   const body = {
     name,
@@ -784,38 +852,7 @@ async function submitCreateApp() {
   }
 }
 
-// ---------- Import Docker Compose ----------
-function openImportComposeModal() {
-  showModal('Import Docker Compose file', `
-    <p class="muted" style="margin-top:0">Paste a <code>docker-compose.yml</code>, upload one from this device, or load one already on the server. It becomes a managed app you can start/stop/edit like any other.</p>
-    <div class="form-row">
-      <label class="field"><span>App name *</span><input type="text" id="import-name" placeholder="my-app" /><div class="field-hint">Lowercase letters, numbers, dashes.</div></label>
-      <label class="field"><span>Description (optional)</span><input type="text" id="import-desc" placeholder="Imported compose stack" /></label>
-    </div>
-    <div class="field">
-      <span>docker-compose.yml / .yaml</span>
-      <textarea id="import-compose" class="code-editor" style="min-height:260px" placeholder="services:&#10;  web:&#10;    image: nginx:latest&#10;    ports:&#10;      - &quot;8080:80&quot;"></textarea>
-    </div>
-    <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-bottom:6px;">
-      <label class="btn btn-secondary" style="cursor:pointer">Upload .yml from this device
-        <input type="file" id="import-file-input" accept=".yml,.yaml,text/yaml,application/yaml" style="display:none" onchange="onComposeFileChosen(this)" />
-      </label>
-      <span class="muted" id="import-file-name" style="font-size:12px;"></span>
-    </div>
-    <div class="form-row">
-      <label class="field"><span>…or load from server path</span><input type="text" id="import-path" placeholder="/home/voidserver/docker-compose.yml" /></label>
-      <div class="field"><span>&nbsp;</span><button type="button" class="btn btn-secondary" onclick="loadComposeFromServer()">Load from server</button></div>
-    </div>
-    <label style="display:flex; gap:10px; align-items:center; margin:4px 0 10px;">
-      <input type="checkbox" id="import-autostart" /> Start it right after importing (docker compose up -d --build)
-    </label>
-    <div id="import-error" class="form-error" style="display:none"></div>
-  `, `
-    <button class="btn btn-ghost" onclick="hideModal(true)">Cancel</button>
-    <button class="btn btn-primary" id="import-submit-btn" onclick="submitImportCompose()">Import &amp; create app</button>
-  `, true);
-}
-
+// ---------- Import Docker Compose (inside the Create-app popup) ----------
 async function onComposeFileChosen(input) {
   const file = input && input.files && input.files[0];
   if (!file) return;
@@ -823,7 +860,7 @@ async function onComposeFileChosen(input) {
     const text = await file.text();
     $('import-compose').value = text;
     const fn = $('import-file-name'); if (fn) fn.textContent = file.name + ' (' + fmtBytes(file.size) + ')';
-    const nameInput = $('import-name');
+    const nameInput = $('import-name') || $('new-app-name');
     if (nameInput && !nameInput.value.trim()) {
       nameInput.value = file.name.replace(/\.ya?ml$/i, '').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
     }
@@ -837,7 +874,7 @@ async function onComposeFileChosen(input) {
 
 async function loadComposeFromServer() {
   const path = $('import-path').value.trim();
-  const err = $('import-error');
+  const err = $('create-app-error');
   if (err) err.style.display = 'none';
   if (!path) { toast('Enter a server path first', 'warn'); return; }
   try {
@@ -846,36 +883,6 @@ async function loadComposeFromServer() {
     toast('Loaded ' + (data.path || path), 'success');
   } catch (e) {
     if (err) { err.textContent = e.message; err.style.display = 'block'; }
-  }
-}
-
-async function submitImportCompose() {
-  const err = $('import-error');
-  const btn = $('import-submit-btn');
-  if (err) err.style.display = 'none';
-  const name = $('import-name').value.trim();
-  const compose = $('import-compose').value;
-  if (!name) { if (err) { err.textContent = 'App name is required.'; err.style.display = 'block'; } return; }
-  if (!compose.trim()) { if (err) { err.textContent = 'Compose content is empty - paste YAML, upload a file, or load one from the server.'; err.style.display = 'block'; } return; }
-  if (btn) { btn.disabled = true; btn.textContent = 'Importing…'; }
-  try {
-    const res = await api('/api/apps/import', {
-      method: 'POST',
-      body: JSON.stringify({
-        name,
-        compose,
-        description: $('import-desc').value.trim(),
-        autostart: $('import-autostart').checked,
-      }),
-    });
-    toast(res.autostart_error ? ('Imported, but start failed: ' + res.autostart_error) : ('App imported: ' + (res.name || name)), res.autostart_error ? 'warn' : 'success');
-    hideModal(true);
-    navigate('apps');
-    loadApps();
-  } catch (e) {
-    if (err) { err.textContent = e.message; err.style.display = 'block'; }
-  } finally {
-    if (btn) { btn.disabled = false; btn.textContent = 'Import & create app'; }
   }
 }
 
@@ -888,11 +895,9 @@ async function loadDocker() {
       $('docker-unavailable').style.display = 'block';
       renderApps();
       renderImages([]);
-      $('docker-containers-sub').textContent = 'Docker not available';
       return;
     }
     $('docker-unavailable').style.display = 'none';
-    $('docker-containers-sub').textContent = `${info.containers_running ?? 0} running · ${info.containers ?? 0} total · ${info.images ?? 0} images · ${info.version || ''}`;
   } catch (e) {
     $('docker-unavailable').style.display = 'block';
     $('docker-unavailable').innerHTML = `<strong>Docker error.</strong> ${esc(e.message)}`;
@@ -941,28 +946,6 @@ function renderImages(images) {
       </td>
     </tr>
   `).join('');
-}
-
-async function applyFirewallExisting(btn) {
-  const statusEl = $('firewall-status-text');
-  const oldText = btn ? btn.textContent : '';
-  if (btn) { btn.disabled = true; btn.textContent = 'Applying…'; }
-  try {
-    const res = await api('/api/docker/firewall/apply-existing', { method: 'POST' });
-    const opened = (res.opened || []);
-    const lines = opened.map(o => `${o.container}: ${o.port} — ${o.output || (o.ok ? 'allowed' : 'failed')}`);
-    if (statusEl) statusEl.textContent = `Firewall active: ${res.ufw_active ? 'yes' : 'no'} · ${opened.length} container port rule(s) ensured.`;
-    showModal('Firewall — container ports opened', `
-      <p class="muted" style="margin-top:0">UFW: <strong>${res.ufw_active ? 'active' : 'inactive'}</strong>${res.lan ? ` · LAN: ${esc(res.lan)}` : ''}</p>
-      ${lines.length ? lines.map(l => `<div class="mono" style="padding:4px 0;">${esc(l)}</div>`).join('') : '<p class="muted">No published container ports found.</p>'}
-      <pre class="log-view" style="margin-top:12px;">${esc(res.status || '')}</pre>
-    `, `<button class="btn btn-primary" onclick="hideModal(true)">Done</button>`);
-    toast('Firewall rules applied for existing containers', 'success');
-  } catch (e) {
-    toast('Firewall apply failed: ' + e.message, 'error');
-  } finally {
-    if (btn) { btn.disabled = false; btn.textContent = oldText || 'Open container ports in firewall'; }
-  }
 }
 
 async function containerAction(name, action) {

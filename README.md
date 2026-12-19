@@ -81,7 +81,11 @@ template apps and plain Docker containers merged into **one tile list**
 now reports each app's container names for this) with a
 Websites/Game servers/Docker containers filter, then the Docker
 images table. `install.sh`/old `docker` bookmarks
-redirect to Apps automatically.
+redirect to Apps automatically. Compose import lives in the
+**New app** popup (Type → *Import compose .yml*: paste, upload, or
+load from a server path), and an app's classification
+(Website/Game server/Docker container) can be reassigned any time in
+its **Manage** popup (Type → Save type; metadata only).
 One-click templates — each app gets its own folder under
 `data/apps/<name>/` with an editable `docker-compose.yml`:
 

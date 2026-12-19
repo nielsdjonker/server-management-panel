@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/style.css?v=32" />
+  <link rel="stylesheet" href="/static/css/style.css?v=33" />
 </head>
 <body>
   <div id="app">
@@ -272,8 +272,6 @@
               </div>
               <div class="row-actions">
                 <button class="btn btn-ghost" onclick="loadApps(); loadDocker()">Refresh</button>
-                <button class="btn btn-secondary" onclick="openImportComposeModal()">Import compose .yml</button>
-                <button class="btn btn-secondary" onclick="applyFirewallExisting(this)">Open container ports in firewall</button>
                 <button class="btn btn-secondary" onclick="openRunContainerModal()">+ Run container</button>
                 <button class="btn btn-primary" onclick="openCreateAppModal()">+ New app</button>
               </div>
@@ -289,8 +287,6 @@
             <div id="docker-unavailable" class="notice notice-warn" style="display:none; margin-bottom:12px">
               <strong>Docker is not available.</strong> Install Docker and make sure your user has permission to use it. See the setup instructions in the README.
             </div>
-            <div id="firewall-status-text" class="muted" style="margin:0 0 10px; font-size:12px;"></div>
-            <div id="docker-containers-sub" class="muted" style="margin:0 0 10px; font-size:12px"></div>
 
             <div id="apps-grid" class="cards-grid">
               <div class="empty-state" id="apps-empty">
@@ -301,7 +297,7 @@
               </div>
             </div>
           
-            <div class="panel">
+            <div class="panel" style="margin-top:18px">
               <div class="panel-header">
                 <div>
                   <h3>Images</h3>
@@ -741,6 +737,6 @@
     <div id="toast-container" class="toast-container"></div>
   </div>
 
-  <script src="/static/js/app.js?v=36"></script>
+  <script src="/static/js/app.js?v=37"></script>
 </body>
 </html>

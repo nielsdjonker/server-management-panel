@@ -40,6 +40,10 @@ class ActionBody(BaseModel):
     action: str
 
 
+class KindBody(BaseModel):
+    kind: str  # website | game | docker
+
+
 @router.get("/templates")
 def templates(user=Depends(get_current_user)):
     return {"templates": apps_service.list_templates()}
@@ -111,6 +115,16 @@ def get_app(name: str, user=Depends(get_current_user)):
 def update_compose(name: str, body: ComposeUpdate, user=Depends(get_current_user)):
     try:
         return apps_service.update_compose(name, body.content)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{name}/kind")
+def set_kind(name: str, body: KindBody, user=Depends(get_current_user)):
+    try:
+        return apps_service.update_app_kind(name, body.kind)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="App not found")
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 

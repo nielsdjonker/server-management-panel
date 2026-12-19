@@ -713,6 +713,27 @@ http:
     return _render_template(name, "static-html", port, spec)
 
 
+APP_KINDS = ("website", "game", "docker")
+
+
+def update_app_kind(name: str, kind: str):
+    """Reassign an app's classification (website | game | docker).
+
+    Purely metadata (app.json): affects the tile label/icon and the
+    Apps-page filter tab it shows under. No container changes.
+    """
+    kind = str(kind or "").strip().lower()
+    if kind not in APP_KINDS:
+        raise ValueError("Kind must be one of: " + ", ".join(APP_KINDS))
+    p = _app_dir(name)
+    meta_path = p / "app.json"
+    if not meta_path.exists():
+        raise FileNotFoundError("App not found")
+    meta = json.loads(meta_path.read_text())
+    meta["kind"] = kind
+    meta_path.write_text(json.dumps(meta, indent=2))
+    return get_app(name)
+
 def update_compose(name: str, content: str):
     p = _app_dir(name)
     if not p.exists():
