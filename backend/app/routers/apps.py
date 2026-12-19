@@ -70,6 +70,33 @@ def import_compose(body: ImportCompose, user=Depends(get_current_user)):
         raise HTTPException(status_code=400, detail=str(e))
 
 
+class CustomTemplateBody(BaseModel):
+    name: str = ""
+    source_type: str = ""  # app | container
+    source_name: str = ""
+
+
+@router.post("/templates/custom")
+def create_custom_template(body: CustomTemplateBody, user=Depends(get_current_user)):
+    try:
+        if body.source_type == "app":
+            entry = apps_service.create_template_from_app(body.source_name, body.name)
+        elif body.source_type == "container":
+            entry = apps_service.create_template_from_container(body.source_name, body.name)
+        else:
+            raise HTTPException(status_code=400, detail="source_type must be app or container")
+        return {"ok": True, "slug": entry.get("slug"), "name": entry.get("name")}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.delete("/templates/custom/{slug}")
+def delete_custom_template(slug: str, user=Depends(get_current_user)):
+    return apps_service.delete_custom_template(slug)
+
+
 @router.get("/{name}")
 def get_app(name: str, user=Depends(get_current_user)):
     try:

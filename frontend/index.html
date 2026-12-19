@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/style.css?v=26" />
+  <link rel="stylesheet" href="/static/css/style.css?v=27" />
 </head>
 <body>
   <div id="app">
@@ -86,9 +86,17 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
             <span>Files</span>
           </button>
+          <button class="nav-item" data-page="schedules">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+            <span>Schedules</span>
+          </button>
           <button class="nav-item" data-page="services">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             <span>Services</span>
+          </button>
+          <button class="nav-item" data-page="servers">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/></svg>
+            <span>Servers</span>
           </button>
           <button class="nav-item" data-page="terminal">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
@@ -120,6 +128,7 @@
             </div>
           </div>
           <div class="topbar-right">
+            <select id="server-select" class="input-inline" style="width:auto;min-width:180px;padding:6px 10px;display:none;" onchange="onServerSwitch(this.value)" title="Server to manage (master mode)"></select>
             <div class="host-pill" id="host-pill">
               <span class="dot dot-ok"></span>
               <span id="host-pill-text">connecting...</span>
@@ -153,6 +162,20 @@
                 <div class="stat-label">Uptime</div>
                 <div class="stat-value" id="stat-uptime">-</div>
                 <div class="stat-sub" id="stat-host">-</div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>History — last 24 hours</h3>
+                  <p class="muted">Sampled every minute · <span style="color:#22d3ee">■ CPU</span> <span style="color:#a78bfa">■ Memory</span> <span style="color:#f59e0b">■ Disk</span></p>
+                </div>
+                <button class="btn btn-ghost btn-small" onclick="state._metricsAt=0; loadMetrics(true)">Refresh</button>
+              </div>
+              <div class="panel-body">
+                <canvas id="metrics-chart" style="width:100%; height:180px; display:block;"></canvas>
+                <div id="metrics-empty" class="muted" style="text-align:center; padding:8px 0 0;">Collecting metrics — first points appear within a minute; the full 24h graph builds up over time.</div>
               </div>
             </div>
 
@@ -351,7 +374,23 @@
               </div>
             </div>
 
-            <div class="panel">
+                        <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>VM templates</h3>
+                  <p class="muted">Full-copy disk templates — shut a VM down, then “Template” on its row creates one here</p>
+                </div>
+                <button class="btn btn-ghost btn-small" onclick="loadVMTemplates()">Refresh</button>
+              </div>
+              <div class="panel-body table-wrap">
+                <table class="data-table" id="vm-templates-table">
+                  <thead><tr><th>Name</th><th>Source VM</th><th>Disk size</th><th>Config</th><th>Actions</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+
+<div class="panel">
               <div class="panel-header">
                 <div>
                   <h3>Networks & storage pools</h3>
@@ -520,6 +559,27 @@
             </div>
           </section>
 
+          <!-- SCHEDULES -->
+          <section id="page-schedules" class="page">
+            <div class="page-header-row">
+              <div>
+                <p class="muted">Scheduled restarts: whole-server reboots, selected containers/apps, or VMs — on weekly days at a set time (server local time).</p>
+              </div>
+              <div class="row-actions">
+                <button class="btn btn-ghost" onclick="loadSchedules()">Refresh</button>
+                <button class="btn btn-primary" onclick="openScheduleModal()">+ New schedule</button>
+              </div>
+            </div>
+            <div id="schedules-grid" class="cards-grid">
+              <div class="empty-state">
+                <div class="empty-icon">◷</div>
+                <h3>No schedules yet</h3>
+                <p class="muted">Example: reboot this server every Monday at 04:00, or restart your Minecraft container nightly.</p>
+                <button class="btn btn-primary" onclick="openScheduleModal()">Create your first schedule</button>
+              </div>
+            </div>
+          </section>
+
           <!-- SERVICES -->
           <section id="page-services" class="page">
             <div class="page-header-row">
@@ -545,6 +605,62 @@
                   <thead><tr><th>Service</th><th>Active</th><th>Sub</th><th>Description</th><th>Actions</th></tr></thead>
                   <tbody></tbody>
                 </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- SERVERS -->
+          <section id="page-servers" class="page">
+            <div class="page-header-row">
+              <div>
+                <p class="muted">Multi-server: any panel can become the <strong>master</strong> and manage other SMPV2 servers from the topbar server selector. Workers keep working standalone.</p>
+              </div>
+              <div class="row-actions">
+                <button class="btn btn-ghost" onclick="loadServersPage()">Refresh</button>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header"><div><h3>This server</h3><p class="muted">Master mode + pairing token for other masters to connect</p></div></div>
+              <div class="panel-body">
+                <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-bottom:12px;">
+                  <span id="servers-master-state"><span class="badge badge-gray">Standalone</span></span>
+                  <button class="btn btn-primary btn-small" id="servers-master-toggle" onclick="toggleMasterMode()">Enable master mode</button>
+                </div>
+                <label class="field"><span>Pairing token for this server</span>
+                  <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                    <input type="text" id="pairing-token-out" readonly placeholder="Generate a token, then paste it into the master when registering this server" style="flex:1; min-width:260px;" />
+                    <button class="btn btn-secondary" onclick="generatePairingToken()">Generate / rotate token</button>
+                  </div>
+                  <div class="field-hint">Rotating invalidates previously issued tokens. The master stores it to call this server's API. Treat it like a password.</div>
+                </label>
+                <div class="notice notice-info">How to link a second server: (1) on the worker, open this page and generate a pairing token; (2) on the master, enable master mode and register the worker below with its URL + token; (3) pick it in the topbar selector. Terminal &amp; VM console stay local to the server whose panel you opened directly — everything else (dashboard, apps, Docker, VMs, Files, Firewall, Schedules) works through the master.</div>
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="panel">
+                <div class="panel-header"><div><h3>Register a server</h3><p class="muted">Worker running SMPV2</p></div></div>
+                <div class="panel-body">
+                  <label class="field"><span>Name</span><input type="text" id="regsrv-name" placeholder="garage-server" /></label>
+                  <label class="field"><span>Base URL</span><input type="text" id="regsrv-url" placeholder="http://192.168.2.105:8443" /></label>
+                  <label class="field"><span>Pairing token (from that server)</span><input type="text" id="regsrv-token" placeholder="paste token" /></label>
+                  <div id="regsrv-error" class="form-error" style="display:none"></div>
+                  <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                    <button class="btn btn-secondary" onclick="testRegisteredServer()">Test connection</button>
+                    <button class="btn btn-primary" onclick="submitRegisterServer()">Register server</button>
+                  </div>
+                  <div id="regsrv-test-result" class="muted" style="margin-top:10px; font-size:12px;"></div>
+                </div>
+              </div>
+              <div class="panel">
+                <div class="panel-header"><div><h3>Registered servers</h3><p class="muted" id="servers-sub">-</p></div></div>
+                <div class="panel-body table-wrap">
+                  <table class="data-table" id="servers-table">
+                    <thead><tr><th>Name</th><th>URL</th><th>Enabled</th><th>Actions</th></tr></thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
               </div>
             </div>
           </section>
@@ -594,6 +710,6 @@
     <div id="toast-container" class="toast-container"></div>
   </div>
 
-  <script src="/static/js/app.js?v=26"></script>
+  <script src="/static/js/app.js?v=27"></script>
 </body>
 </html>

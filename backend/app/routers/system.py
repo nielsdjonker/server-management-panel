@@ -19,6 +19,12 @@ def stats(user=Depends(get_current_user)):
     return system_service.get_stats()
 
 
+@router.get("/metrics")
+def metrics(hours: int = 24, user=Depends(get_current_user)):
+    from ..services import metrics_service
+    return metrics_service.get_history(hours=hours)
+
+
 @router.get("/processes")
 def processes(limit: int = 30, user=Depends(get_current_user)):
     return {"processes": system_service.list_processes(limit=limit)}

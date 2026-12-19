@@ -250,7 +250,7 @@ log "Installing restricted sudo rules for the panel user..."
 SUDOERS_TMP="$(mktemp)"
 cat > "$SUDOERS_TMP" <<EOF
 # SMPV2 panel: only the exact commands the panel itself runs as root.
-$PANEL_USER ALL=(root) NOPASSWD: /usr/bin/systemctl start *, /usr/bin/systemctl stop *, /usr/bin/systemctl restart *, /usr/bin/systemctl enable *, /usr/bin/systemctl disable *, /usr/bin/systemctl is-active *, /usr/bin/virt-install *, /usr/bin/cp *, /usr/bin/chown *, /usr/bin/mkdir *, /usr/bin/chmod *, /usr/bin/install *, /usr/bin/qemu-img *, /usr/sbin/ufw *, /usr/bin/test *, /usr/bin/find *, /usr/bin/rm *, /usr/bin/caddy validate *, /usr/bin/caddy reload *, /usr/bin/caddy adapt *, /usr/bin/caddy fmt *
+$PANEL_USER ALL=(root) NOPASSWD: /usr/bin/systemctl start *, /usr/bin/systemctl stop *, /usr/bin/systemctl restart *, /usr/bin/systemctl enable *, /usr/bin/systemctl disable *, /usr/bin/systemctl is-active *, /usr/bin/virt-install *, /usr/bin/cp *, /usr/bin/chown *, /usr/bin/mkdir *, /usr/bin/chmod *, /usr/bin/install *, /usr/bin/qemu-img *, /usr/sbin/ufw *, /usr/bin/test *, /usr/bin/find *, /usr/bin/rm *, /usr/bin/systemctl reboot, /usr/bin/systemctl poweroff, /usr/bin/caddy validate *, /usr/bin/caddy reload *, /usr/bin/caddy adapt *, /usr/bin/caddy fmt *
 EOF
 run_root install -m 440 "$SUDOERS_TMP" /etc/sudoers.d/server-panel
 rm -f "$SUDOERS_TMP"

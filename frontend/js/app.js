@@ -1,6 +1,9 @@
 /* VoidServer Panel - frontend app */
 const state = {
   token: localStorage.getItem('panel_token') || null,
+  remoteId: localStorage.getItem('panel_remote_id') || null,
+  serversCache: [],
+  _metricsAt: 0,
   user: null,
   page: 'dashboard',
   statsTimer: null,
@@ -15,7 +18,7 @@ const state = {
 
 // ---------- Remember where the user was (survives refresh) ----------
 const UI_STATE_KEY = 'panel.ui.v1';
-const VALID_PAGES = ['dashboard','apps','docker','vms','proxy','files','services','firewall','terminal'];
+const VALID_PAGES = ['dashboard','apps','proxy','docker','vms','files','schedules','services','firewall','servers','terminal'];
 function loadUiState() {
   try { return JSON.parse(localStorage.getItem(UI_STATE_KEY) || '{}') || {}; } catch { return {}; }
 }
@@ -77,7 +80,14 @@ function toast(msg, type = 'info', ms = 3500) {
   setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity 200ms'; setTimeout(() => el.remove(), 220); }, ms);
 }
 
-async function api(path, opts = {}) {
+function remotePath(path) {
+  if (state.remoteId && path.startsWith('/api/') && !path.startsWith('/api/remote/')) {
+    return `/api/remote/${state.remoteId}${path}`;
+  }
+  return path;
+}
+
+async function apiFetch(path, opts = {}) {
   const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
   if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
   const res = await fetch(path, { ...opts, headers });
@@ -86,7 +96,7 @@ async function api(path, opts = {}) {
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
   if (!res.ok) {
     const detail = (data && data.detail) ? data.detail : (typeof data === 'string' ? data : res.statusText);
-    if (res.status === 401) {
+    if (res.status === 401 && !state.remoteId) {
       handleLogout(true);
     }
     throw new Error(detail || 'Request failed');
@@ -94,10 +104,18 @@ async function api(path, opts = {}) {
   return data;
 }
 
+async function api(path, opts = {}) {
+  return apiFetch(remotePath(path), opts);
+}
+
+async function apiLocal(path, opts = {}) {
+  return apiFetch(path, opts);
+}
+
 async function apiForm(path, formData) {
   const headers = {};
   if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
-  const res = await fetch(path, { method: 'POST', headers, body: formData });
+  const res = await fetch(remotePath(path), { method: 'POST', headers, body: formData });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.detail || 'Request failed');
   return data;
@@ -170,6 +188,7 @@ function showShell() {
     state.appsFilter = saved.appsFilter;
     document.querySelectorAll('[data-app-tab]').forEach(tb => tb.classList.toggle('active', tb.dataset.appTab === saved.appsFilter));
   }
+  loadServersState();
   const targetPage = VALID_PAGES.includes(saved.page) ? saved.page : 'dashboard';
   navigate(targetPage);
   startStatsPolling();
@@ -219,6 +238,8 @@ const pageMeta = {
   files: { title: 'Files', sub: 'Browse and manage server files' },
   services: { title: 'Services', sub: 'Systemd services on this host' },
   firewall: { title: 'Firewall', sub: 'UFW host firewall rules and ports' },
+  schedules: { title: 'Schedules', sub: 'Scheduled restarts (host, containers, apps, VMs)' },
+  servers: { title: 'Servers', sub: 'Multi-server: master mode and registered workers' },
   terminal: { title: 'Terminal', sub: 'Interactive server shell' },
 };
 
@@ -239,6 +260,8 @@ function navigate(page) {
   if (page === 'vms') loadVMs();
   if (page === 'proxy') loadProxy();
   if (page === 'files') initFiles();
+  if (page === 'schedules') loadSchedules();
+  if (page === 'servers') loadServersPage();
   if (page === 'services') loadServices();
   if (page === 'firewall') loadFirewall();
   if (page === 'terminal') loadTerminal();
@@ -264,6 +287,7 @@ function closeModal(e) {
 // ---------- Dashboard ----------
 async function loadDashboard() {
   loadRootStatus();
+  loadMetrics();
   try {
     const s = await api('/api/system/stats');
     renderStats(s);
@@ -476,6 +500,7 @@ async function openAppDetails(name) {
       <button class="btn btn-danger" onclick="deleteApp('${esc(name)}')">Delete</button>
       <div style="flex:1"></div>
       <button class="btn btn-ghost" onclick="openFilesAt(decodeURIComponent('${encArg(app.dir)}'))">Open in Files</button>
+      <button class="btn btn-ghost" onclick="saveAppAsTemplate('${esc(name)}')">Save as template</button>
       <button class="btn btn-ghost" onclick="showAppLogs('${esc(name)}')">Logs</button>
       <button class="btn btn-secondary" onclick="saveCompose('${esc(name)}')">Save compose</button>
       <button class="btn btn-primary" onclick="saveAndRestartApp('${esc(name)}')">Save & restart</button>
@@ -624,6 +649,10 @@ function renderCreateExtraFields() {
     html = `
       <label class="field"><span>Steam App ID</span><input type="text" id="new-app-steamid" placeholder="e.g. 896660" />
       <div class="field-hint">You will likely need to edit docker-compose.yml after creation to set the correct command/ports for your game.</div></label>`;
+  } else if (id === 'wordpress') {
+    html = `
+      <label class="field"><span>Database password (optional)</span><input type="text" id="new-app-dbpass" placeholder="Leave empty to auto-generate" />
+      <div class="field-hint">Used for both MariaDB and WordPress in the generated compose file.</div></label>`;
   } else if (id === 'samba-fileserver') {
     html = `
       <div class="form-row">
@@ -658,6 +687,7 @@ async function submitCreateApp() {
   const sp = $('new-app-server-pass'); if (sp) body.server_pass = sp.value.trim();
   const gslt = $('new-app-gslt'); if (gslt) body.gslt = gslt.value.trim();
   const steamid = $('new-app-steamid'); if (steamid) body.steam_appid = steamid.value.trim();
+  const dbpass = $('new-app-dbpass'); if (dbpass) body.db_pass = dbpass.value.trim();
   const share = $('new-app-share'); if (share) body.share_name = share.value.trim();
   const smbUser = $('new-app-smb-user'); if (smbUser) body.smb_user = smbUser.value.trim();
   const smbPass = $('new-app-smb-pass'); if (smbPass) body.smb_pass = smbPass.value.trim();
@@ -834,6 +864,7 @@ function renderContainers(containers) {
         <button class="btn btn-small btn-ghost" onclick="containerAction('${esc(c.name)}','stop')">Stop</button>
         <button class="btn btn-small btn-ghost" onclick="showContainerLogs('${esc(c.name)}')">Logs</button>
         <button class="btn btn-small btn-secondary" onclick="openEditContainer('${esc(c.name)}')">Edit</button>
+        <button class="btn btn-small btn-ghost" onclick="saveContainerAsTemplate('${esc(c.name)}')">Template</button>
         <button class="btn btn-small btn-danger" onclick="containerAction('${esc(c.name)}','remove')">Remove</button>
       </td>
     </tr>
@@ -1164,6 +1195,7 @@ async function saveEditCompose(name, restart) {
 
 // ---------- VMs ----------
 async function loadVMs() {
+  loadVMTemplates();
   try {
     const info = await api('/api/vms/info');
     if (!info.available) {
@@ -1228,6 +1260,7 @@ function renderVMs(vms) {
         <td>${esc(vm.autostart || '-')}</td>
         <td class="actions-cell">
           <button class="btn btn-small btn-secondary" onclick="openEditVM('${name}')">Edit</button>
+          <button class="btn btn-small btn-ghost" onclick="makeVmTemplate('${name}')">Template</button>
           <button class="btn btn-small btn-danger" onclick="deleteVM('${name}')">Delete</button>
           ${running
             ? `<button class="btn btn-small btn-secondary" onclick="openVMConsole('${name}')">Console</button>
@@ -1484,6 +1517,7 @@ async function openCreateVMModal() {
   let variants = [];
   try { const d = await api('/api/vms/os-variants'); variants = d.variants || []; } catch {}
   const options = variants.slice(0, 300).map(v => `<option value="${esc(v.id)}">${esc(v.id)} — ${esc(v.name)}</option>`).join('');
+  try { const _td = await api('/api/vms/templates'); _vmTemplates = _td.templates || []; } catch {}
   const netDataCreate = await fetchNetworkData();
   const netOptionsCreate = networkOptionsHtml('nat:default', netDataCreate.nets, netDataCreate.ifaces);
   showModal('Create virtual machine', `
@@ -1511,12 +1545,19 @@ async function openCreateVMModal() {
       <div class="tabs" style="margin-bottom:0">
         <button type="button" class="tab active" id="vm-mode-iso-tab" onclick="setVmCreateMode('iso')">Install from ISO</button>
         <button type="button" class="tab" id="vm-mode-import-tab" onclick="setVmCreateMode('import')">Existing disk image (.qcow2 / .vdi)</button>
+        <button type="button" class="tab" id="vm-mode-template-tab" onclick="setVmCreateMode('template')">From VM template</button>
       </div>
     </label>
     <div class="notice notice-info" id="vm-mode-iso-note" style="margin-bottom:14px">This uses <code>virt-install</code> and libvirt. You need an ISO image already on the server (upload it via the Files page, e.g. to <code>/home/voidserver/isos</code>). A new blank disk of the chosen size is created.</div>
     <div class="notice notice-info" id="vm-mode-import-note" style="display:none; margin-bottom:14px">Boots an existing disk image you already have. <code>.qcow2</code> / <code>.raw</code> / <code>.img</code> are copied into the libvirt pool; <code>.vdi</code> / <code>.vmdk</code> are converted to qcow2 first. Upload the image via the Files page (big-file upload popup) if it isn't on the server yet. The image must contain a bootable OS.</div>
     <div class="form-row">
       <label class="field" id="field-vm-disk"><span>New disk size (GB)</span><input type="number" id="vm-disk" value="20" min="5" /></label>
+    </div>
+    <div class="notice notice-info" id="vm-mode-template-note" style="display:none; margin-bottom:14px">Clone a template disk to a new full copy. Memory, vCPUs, network and boot type are pre-filled from the template (adjustable below/above).</div>
+    <div id="field-vm-template-wrap" style="display:none">
+      <label class="field"><span>VM template *</span><select id="vm-template-select" onchange="applyVmTemplatePreset()"><option value="">Loading templates…</option></select>
+        <div class="field-hint">Templates are made from a shut-down VM via its Template button. The clone is a full disk copy (template stays untouched).</div></label>
+      <label class="field"><span>Resize cloned disk to at least (GB, optional)</span><input type="number" id="vm-template-resize-gb" min="1" step="1" placeholder="Leave empty to keep template size" /></label>
     </div>
     <div id="field-vm-iso-wrap">
       <label class="field"><span>ISO path on server *</span><input type="text" id="vm-iso" placeholder="/home/voidserver/isos/ubuntu.iso" />
@@ -1540,13 +1581,26 @@ let _vmCreateMode = 'iso';
 function setVmCreateMode(mode) {
   _vmCreateMode = mode;
   const isIso = mode === 'iso';
+  const isTpl = mode === 'template';
   const tabIso = $('vm-mode-iso-tab'); if (tabIso) tabIso.classList.toggle('active', isIso);
-  const tabImp = $('vm-mode-import-tab'); if (tabImp) tabImp.classList.toggle('active', !isIso);
+  const tabImp = $('vm-mode-import-tab'); if (tabImp) tabImp.classList.toggle('active', mode === 'import');
+  const tabTpl = $('vm-mode-template-tab'); if (tabTpl) tabTpl.classList.toggle('active', isTpl);
   const nIso = $('vm-mode-iso-note'); if (nIso) nIso.style.display = isIso ? '' : 'none';
-  const nImp = $('vm-mode-import-note'); if (nImp) nImp.style.display = isIso ? 'none' : '';
+  const nImp = $('vm-mode-import-note'); if (nImp) nImp.style.display = mode === 'import' ? '' : 'none';
+  const nTpl = $('vm-mode-template-note'); if (nTpl) nTpl.style.display = isTpl ? '' : 'none';
   const wIso = $('field-vm-iso-wrap'); if (wIso) wIso.style.display = isIso ? '' : 'none';
-  const wImg = $('field-vm-image-wrap'); if (wImg) wImg.style.display = isIso ? 'none' : '';
+  const wImg = $('field-vm-image-wrap'); if (wImg) wImg.style.display = mode === 'import' ? '' : 'none';
+  const wTpl = $('field-vm-template-wrap'); if (wTpl) wTpl.style.display = isTpl ? '' : 'none';
   const fd = $('field-vm-disk'); if (fd) fd.style.display = isIso ? '' : 'none';
+  if (isTpl) {
+    const sel = $('vm-template-select');
+    if (sel) {
+      sel.innerHTML = _vmTemplates.length
+        ? _vmTemplates.map(tp => `<option value="${esc(tp.slug)}">${esc(tp.name)} (${esc(tp.source_vm || '')}${tp.size_bytes ? ', ' + fmtBytes(tp.size_bytes) : ''})</option>`).join('')
+        : '<option value="">No VM templates yet — shut a VM down and use its Template button</option>';
+      applyVmTemplatePreset();
+    }
+  }
 }
 
 async function submitCreateVM() {
@@ -1564,7 +1618,13 @@ async function submitCreateVM() {
     network: $('vm-net').value || 'nat:default',
     graphics: 'vnc,listen=0.0.0.0',
   };
-  if (mode === 'import') {
+  if (mode === 'template') {
+    body.template_slug = $('vm-template-select').value;
+    body.iso_path = null;
+    body.disk_image_path = null;
+    const trg = parseInt($('vm-template-resize-gb').value, 10);
+    body.target_disk_gb = trg > 0 ? trg : null;
+  } else if (mode === 'import') {
     body.disk_image_path = $('vm-image').value.trim();
     body.iso_path = null;
     const rg = parseInt($('vm-resize-gb').value, 10);
@@ -1575,6 +1635,7 @@ async function submitCreateVM() {
   }
   if (!body.name) { err.textContent = 'VM name is required.'; err.style.display = 'block'; return; }
   if (mode === 'import' && !body.disk_image_path) { err.textContent = 'Disk image path is required (e.g. /home/voidserver/isos/my-vm.qcow2).'; err.style.display = 'block'; return; }
+  if (mode === 'template' && !body.template_slug) { err.textContent = 'Pick a VM template first (create one from a shut-down VM).'; err.style.display = 'block'; return; }
   if (mode === 'iso' && !body.iso_path) { err.textContent = 'ISO path is required.'; err.style.display = 'block'; return; }
   const btn = $('vm-create-btn');
   btn.disabled = true; btn.textContent = mode === 'import' ? 'Importing disk…' : 'Creating...';
@@ -2176,7 +2237,7 @@ async function submitMove() {
 
 function downloadFile(path) {
   const token = encodeURIComponent(state.token || '');
-  const url = `/api/files/download?path=${encodeURIComponent(path)}&token=${token}`;
+  const url = remotePath(`/api/files/download?path=${encodeURIComponent(path)}&token=${token}`);
   window.open(url, '_blank');
 }
 
@@ -2555,6 +2616,516 @@ async function disableRoot() {
   } catch (e) {
     toast('Could not disable root access: ' + e.message, 'error');
   }
+}
+
+
+// ---------- Metric history (24h chart) ----------
+async function loadMetrics(force) {
+  const now = Date.now();
+  if (!force && state._metricsAt && (now - state._metricsAt) < 60000) return;
+  state._metricsAt = now;
+  try {
+    const data = await api('/api/system/metrics?hours=24');
+    drawMetricsChart(data.points || []);
+  } catch (e) {
+    const empty = $('metrics-empty');
+    if (empty) empty.textContent = 'Could not load metric history: ' + e.message;
+  }
+}
+
+function drawMetricsChart(points) {
+  const canvas = $('metrics-chart');
+  const emptyEl = $('metrics-empty');
+  if (!canvas) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth || 800;
+  const h = 180;
+  canvas.width = w * dpr;
+  canvas.height = h * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+  if (!points || points.length < 2) {
+    if (emptyEl) emptyEl.style.display = '';
+    return;
+  }
+  if (emptyEl) emptyEl.style.display = 'none';
+  const padL = 34, padR = 10, padT = 10, padB = 22;
+  const iw = w - padL - padR, ih = h - padT - padB;
+  const t0 = points[0].ts * 1000;
+  const t1 = points[points.length - 1].ts * 1000;
+  const span = Math.max(1, t1 - t0);
+  // grid + y labels
+  ctx.font = '10px JetBrains Mono, monospace';
+  ctx.strokeStyle = 'rgba(139,92,246,.18)';
+  ctx.fillStyle = '#8f8bb8';
+  ctx.lineWidth = 1;
+  [0, 25, 50, 75, 100].forEach(v => {
+    const y = padT + ih - (v / 100) * ih;
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + iw, y); ctx.stroke();
+    ctx.fillText(String(v), 6, y + 3);
+  });
+  // x labels (5 ticks)
+  for (let i = 0; i <= 4; i++) {
+    const ts = t0 + (span * i) / 4;
+    const x = padL + (iw * i) / 4;
+    const d = new Date(ts);
+    const lbl = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    ctx.fillText(lbl, Math.min(Math.max(4, x - 14), w - 34), h - 6);
+  }
+  const series = [
+    { key: 'cpu', color: '#22d3ee' },
+    { key: 'mem', color: '#a78bfa' },
+    { key: 'disk', color: '#f59e0b' },
+  ];
+  series.forEach(s => {
+    ctx.beginPath();
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = 1.8;
+    let started = false;
+    points.forEach(pt => {
+      const v = pt[s.key];
+      if (v === null || v === undefined) return;
+      const x = padL + ((pt.ts * 1000 - t0) / span) * iw;
+      const y = padT + ih - (Math.max(0, Math.min(100, v)) / 100) * ih;
+      if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  });
+}
+
+// ---------- Schedules (scheduled restarts) ----------
+let _schedules = [];
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+async function loadSchedules() {
+  try {
+    const data = await api('/api/schedules');
+    _schedules = data.schedules || [];
+    renderSchedules();
+  } catch (e) {
+    toast('Could not load schedules: ' + e.message, 'error');
+  }
+}
+
+function renderSchedules() {
+  const grid = $('schedules-grid');
+  if (!grid) return;
+  if (!_schedules.length) {
+    grid.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-icon">◷</div>
+        <h3>No schedules yet</h3>
+        <p class="muted">Example: reboot this server every Monday at 04:00, or restart your Minecraft container nightly.</p>
+        <button class="btn btn-primary" onclick="openScheduleModal()">Create your first schedule</button>
+      </div>`;
+    return;
+  }
+  grid.innerHTML = _schedules.map(s => `
+    <div class="app-card">
+      <div class="app-card-top">
+        <div class="app-card-title">
+          <div class="app-icon">◷</div>
+          <div>
+            <h4>${esc(s.name)}</h4>
+            <div class="app-meta">${esc(s.kind)} · at ${esc(s.time)} · ${esc((s.days || []).map(d => DAY_NAMES[d]).join(', '))}</div>
+          </div>
+        </div>
+        ${s.enabled ? '<span class="badge badge-green">Enabled</span>' : '<span class="badge badge-gray">Disabled</span>'}
+      </div>
+      <div class="app-card-info">
+        <span>${s.kind === 'host' ? 'Whole server reboot' : 'Targets: <span class="mono">' + esc((s.targets || []).join(', ')) + '</span>'}</span>
+      </div>
+      <div class="app-card-desc">${s.last_result ? 'Last run: ' + esc(s.last_result) : 'Not run yet'}</div>
+      <div class="app-card-actions">
+        <button class="btn btn-small btn-secondary" onclick="runScheduleNow('${esc(s.id)}')">Run now</button>
+        <button class="btn btn-small btn-ghost" onclick="toggleSchedule('${esc(s.id)}')">${s.enabled ? 'Disable' : 'Enable'}</button>
+        <button class="btn btn-small btn-ghost" onclick="openScheduleModal('${esc(s.id)}')">Edit</button>
+        <button class="btn btn-small btn-danger" onclick="deleteSchedule('${esc(s.id)}', '${esc(s.name)}')">Delete</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+async function fetchScheduleTargets(kind) {
+  try {
+    if (kind === 'container') {
+      const d = await api('/api/docker/containers?all=true');
+      return (d.containers || []).map(c => (c.name || '').replace(/^\//, '')).filter(Boolean);
+    }
+    if (kind === 'app') {
+      const d = await api('/api/apps');
+      return (d.apps || []).map(a => a.name).filter(Boolean);
+    }
+    if (kind === 'vm') {
+      const d = await api('/api/vms');
+      return (d.vms || []).map(v => v.name).filter(Boolean);
+    }
+  } catch (e) { /* targets list best-effort */ }
+  return [];
+}
+
+let _scheduleEditId = null;
+
+async function openScheduleModal(scheduleId) {
+  const existing = scheduleId ? _schedules.find(s => s.id === scheduleId) : null;
+  _scheduleEditId = existing ? existing.id : null;
+  const kind = existing ? existing.kind : 'host';
+  showModal(existing ? `Edit schedule: ${existing.name}` : 'New schedule', `
+    <div class="form-row">
+      <label class="field"><span>Name</span><input type="text" id="sched-name" value="${esc(existing ? existing.name : '')}" placeholder="weekly-reboot" /></label>
+      <label class="field"><span>Restart</span>
+        <select id="sched-kind" onchange="renderScheduleTargets()">
+          <option value="host" ${kind === 'host' ? 'selected' : ''}>Whole server (host reboot)</option>
+          <option value="container" ${kind === 'container' ? 'selected' : ''}>Docker containers</option>
+          <option value="app" ${kind === 'app' ? 'selected' : ''}>Apps (compose)</option>
+          <option value="vm" ${kind === 'vm' ? 'selected' : ''}>Virtual machines</option>
+        </select>
+      </label>
+    </div>
+    <div id="sched-targets-wrap" class="field">
+      <span>Targets</span>
+      <div id="sched-targets" class="muted">Loading targets…</div>
+    </div>
+    <div class="form-row">
+      <label class="field"><span>Time (server local)</span><input type="time" id="sched-time" value="${esc(existing ? existing.time : '04:00')}" /></label>
+      <label class="field"><span>&nbsp;</span>
+        <label style="display:flex; gap:10px; align-items:center; padding-top:8px;"><input type="checkbox" id="sched-enabled" ${!existing || existing.enabled ? 'checked' : ''} /> Enabled</label>
+      </label>
+    </div>
+    <div class="field"><span>Days</span>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        ${DAY_NAMES.map((d, i) => `<label style="display:flex; gap:6px; align-items:center; border:1px solid var(--border); border-radius:8px; padding:6px 10px;"><input type="checkbox" class="sched-day" value="${i}" ${existing && existing.days && existing.days.includes(i) ? 'checked' : (!existing && i >= 1 && i <= 5 ? 'checked' : '')} />${d}</label>`).join('')}
+      </div>
+    </div>
+    <div id="sched-error" class="form-error" style="display:none"></div>
+  `, `
+    <button class="btn btn-ghost" onclick="hideModal(true)">Cancel</button>
+    <button class="btn btn-primary" id="sched-save-btn" onclick="submitSchedule()">${existing ? 'Save changes' : 'Create schedule'}</button>
+  `);
+  await renderScheduleTargets(existing ? existing.targets : []);
+}
+
+async function renderScheduleTargets(preselect) {
+  const kindEl = $('sched-kind');
+  const box = $('sched-targets');
+  const wrap = $('sched-targets-wrap');
+  if (!kindEl || !box) return;
+  const kind = kindEl.value;
+  const selected = preselect || [];
+  if (kind === 'host') {
+    box.innerHTML = '<span class="muted">Whole host reboot — no targets needed.</span>';
+    if (wrap) wrap.style.display = '';
+    return;
+  }
+  const targets = await fetchScheduleTargets(kind);
+  if (!targets.length) {
+    box.innerHTML = '<span class="muted">No targets found for this kind yet.</span>';
+    return;
+  }
+  box.innerHTML = targets.map(t => `
+    <label style="display:flex; gap:8px; align-items:center; padding:3px 0;">
+      <input type="checkbox" class="sched-target" value="${esc(t)}" ${selected.includes(t) ? 'checked' : ''} /> <span class="mono">${esc(t)}</span>
+    </label>`).join('');
+}
+
+async function submitSchedule() {
+  const err = $('sched-error');
+  if (err) err.style.display = 'none';
+  const kind = $('sched-kind').value;
+  const days = [...document.querySelectorAll('.sched-day:checked')].map(el => parseInt(el.value, 10));
+  const targets = kind === 'host' ? [] : [...document.querySelectorAll('.sched-target:checked')].map(el => el.value);
+  const body = {
+    name: $('sched-name').value.trim() || 'schedule',
+    kind,
+    targets,
+    days,
+    time: $('sched-time').value || '04:00',
+    enabled: $('sched-enabled').checked,
+  };
+  if (!days.length) { if (err) { err.textContent = 'Select at least one day.'; err.style.display = 'block'; } return; }
+  if (kind !== 'host' && !targets.length) { if (err) { err.textContent = 'Select at least one target.'; err.style.display = 'block'; } return; }
+  const btn = $('sched-save-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+  try {
+    if (_scheduleEditId) {
+      await api('/api/schedules/' + encodeURIComponent(_scheduleEditId), { method: 'PUT', body: JSON.stringify(body) });
+    } else {
+      await api('/api/schedules', { method: 'POST', body: JSON.stringify(body) });
+    }
+    toast('Schedule saved', 'success');
+    hideModal(true);
+    loadSchedules();
+  } catch (e) {
+    if (err) { err.textContent = e.message; err.style.display = 'block'; }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Save changes'; }
+  }
+}
+
+async function runScheduleNow(id) {
+  try {
+    toast('Running schedule now…');
+    const res = await api('/api/schedules/' + encodeURIComponent(id) + '/run-now', { method: 'POST' });
+    toast('Done: ' + (res.summary || 'ok'), 'success');
+    loadSchedules();
+  } catch (e) {
+    toast('Run failed: ' + e.message, 'error');
+  }
+}
+
+async function toggleSchedule(id) {
+  const s = _schedules.find(x => x.id === id);
+  if (!s) return;
+  try {
+    await api('/api/schedules/' + encodeURIComponent(id), { method: 'PUT', body: JSON.stringify({ ...s, enabled: !s.enabled }) });
+    loadSchedules();
+  } catch (e) { toast('Toggle failed: ' + e.message, 'error'); }
+}
+
+async function deleteSchedule(id, name) {
+  if (!confirm(`Delete schedule "${name}"?`)) return;
+  try {
+    await api('/api/schedules/' + encodeURIComponent(id), { method: 'DELETE' });
+    toast('Schedule deleted', 'success');
+    loadSchedules();
+  } catch (e) { toast('Delete failed: ' + e.message, 'error'); }
+}
+
+// ---------- Multi-server (master/workers) ----------
+async function loadServersState() {
+  try {
+    const s = await apiLocal('/api/servers/state');
+    state.serversCache = s.servers || [];
+    const sel = $('server-select');
+    if (sel) {
+      const enabled = (s.servers || []).filter(x => x.enabled);
+      sel.style.display = s.master_enabled ? '' : 'none';
+      const cur = state.remoteId || '';
+      sel.innerHTML = `<option value="">This server${s.master_enabled ? ' (master)' : ''}</option>` +
+        enabled.map(x => `<option value="${esc(x.id)}" ${x.id === cur ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+      if (cur && !enabled.some(x => x.id === cur)) {
+        state.remoteId = null;
+        localStorage.removeItem('panel_remote_id');
+      }
+    }
+    return s;
+  } catch (e) {
+    return null;
+  }
+}
+
+function onServerSwitch(id) {
+  state.remoteId = id || null;
+  if (id) localStorage.setItem('panel_remote_id', id);
+  else localStorage.removeItem('panel_remote_id');
+  state._metricsAt = 0;
+  saveUiState({ page: state.page });
+  const srv = (state.serversCache || []).find(x => x.id === id);
+  toast(id ? `Now managing: ${srv ? srv.name : 'remote server'}` : 'Now managing: this server');
+  navigate(state.page || 'dashboard');
+}
+
+async function loadServersPage() {
+  const s = await loadServersState();
+  if (!s) return;
+  const badge = $('servers-master-state');
+  if (badge) badge.innerHTML = s.master_enabled
+    ? '<span class="badge badge-green">Master mode ON</span>'
+    : '<span class="badge badge-gray">Standalone (not master)</span>';
+  const toggle = $('servers-master-toggle');
+  if (toggle) toggle.textContent = s.master_enabled ? 'Disable master mode' : 'Enable master mode';
+  const sub = $('servers-sub');
+  if (sub) sub.textContent = (s.servers || []).length + ' registered — pick one in the topbar selector';
+  const tbodyEl = $('servers-table');
+  if (tbodyEl) {
+    const tbody = tbodyEl.querySelector('tbody');
+    const rows = s.servers || [];
+    tbody.innerHTML = rows.length ? rows.map(x => `
+      <tr>
+        <td style="font-weight:500;">${esc(x.name)}</td>
+        <td class="mono" style="font-size:12px;">${esc(x.base_url)}</td>
+        <td>${x.enabled ? '<span class="badge badge-green">Enabled</span>' : '<span class="badge badge-gray">Disabled</span>'}</td>
+        <td class="actions-cell">
+          <button class="btn btn-small btn-ghost" onclick="toggleRegisteredServer('${esc(x.id)}')">${x.enabled ? 'Disable' : 'Enable'}</button>
+          <button class="btn btn-small btn-danger" onclick="deleteRegisteredServer('${esc(x.id)}', '${esc(x.name)}')">Delete</button>
+        </td>
+      </tr>`).join('') : '<tr><td colspan="4" class="table-empty">No registered servers yet. Enable master mode, then register a worker with its URL + pairing token.</td></tr>';
+  }
+}
+
+async function toggleMasterMode() {
+  const s = await loadServersState();
+  const next = !(s && s.master_enabled);
+  try {
+    await apiLocal('/api/servers/master', { method: 'POST', body: JSON.stringify({ enabled: next }) });
+    toast(next ? 'Master mode enabled — register workers below' : 'Master mode disabled', 'success');
+    loadServersPage();
+  } catch (e) { toast('Failed: ' + e.message, 'error'); }
+}
+
+async function generatePairingToken() {
+  try {
+    const res = await apiLocal('/api/servers/pairing-token', { method: 'POST', body: JSON.stringify({}) });
+    const out = $('pairing-token-out');
+    if (out) out.value = res.token || '';
+    toast('New pairing token generated (old tokens for this server are now invalid)', 'warn');
+  } catch (e) { toast('Token generation failed: ' + e.message, 'error'); }
+}
+
+async function testRegisteredServer() {
+  const out = $('regsrv-test-result');
+  const body = {
+    base_url: $('regsrv-url').value.trim(),
+    token: $('regsrv-token').value.trim(),
+  };
+  if (out) out.textContent = 'Testing connection…';
+  try {
+    const res = await apiLocal('/api/servers/test', { method: 'POST', body: JSON.stringify(body) });
+    if (out) out.innerHTML = '✓ Reachable — hostname: <strong>' + esc(res.hostname || '?') + '</strong>';
+    return true;
+  } catch (e) {
+    if (out) out.textContent = '✗ ' + e.message;
+    return false;
+  }
+}
+
+async function submitRegisterServer() {
+  const err = $('regsrv-error');
+  if (err) err.style.display = 'none';
+  const body = {
+    name: $('regsrv-name').value.trim(),
+    base_url: $('regsrv-url').value.trim(),
+    token: $('regsrv-token').value.trim(),
+    enabled: true,
+  };
+  if (!body.name || !body.base_url || !body.token) {
+    if (err) { err.textContent = 'Name, base URL and pairing token are all required.'; err.style.display = 'block'; }
+    return;
+  }
+  try {
+    await apiLocal('/api/servers', { method: 'POST', body: JSON.stringify(body) });
+    toast('Server registered: ' + body.name, 'success');
+    $('regsrv-name').value = ''; $('regsrv-token').value = '';
+    loadServersPage();
+  } catch (e) {
+    if (err) { err.textContent = e.message; err.style.display = 'block'; }
+  }
+}
+
+async function toggleRegisteredServer(id) {
+  const s = (state.serversCache || []).find(x => x.id === id);
+  if (!s) return;
+  try {
+    await apiLocal('/api/servers/' + encodeURIComponent(id), { method: 'PUT', body: JSON.stringify({ enabled: !s.enabled }) });
+    loadServersPage();
+  } catch (e) { toast('Toggle failed: ' + e.message, 'error'); }
+}
+
+async function deleteRegisteredServer(id, name) {
+  if (!confirm(`Remove registered server "${name}" from this master?`)) return;
+  try {
+    await apiLocal('/api/servers/' + encodeURIComponent(id), { method: 'DELETE' });
+    if (state.remoteId === id) onServerSwitch('');
+    toast('Server removed', 'success');
+    loadServersPage();
+  } catch (e) { toast('Delete failed: ' + e.message, 'error'); }
+}
+
+// ---------- VM templates ----------
+let _vmTemplates = [];
+
+async function loadVMTemplates() {
+  try {
+    const d = await api('/api/vms/templates');
+    _vmTemplates = d.templates || [];
+    renderVmTemplates();
+  } catch (e) { /* panel best-effort */ }
+}
+
+function renderVmTemplates() {
+  const el = $('vm-templates-table');
+  if (!el) return;
+  const tbody = el.querySelector('tbody');
+  if (!_vmTemplates.length) {
+    tbody.innerHTML = '<tr><td colspan="5" class="table-empty">No VM templates yet. Shut a VM down, then use its Template button.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = _vmTemplates.map(tp => `
+    <tr>
+      <td style="font-weight:500;">${esc(tp.name)}${tp.missing ? ' <span class="badge badge-red">disk missing</span>' : ''}</td>
+      <td class="muted">${esc(tp.source_vm || '-')}</td>
+      <td class="mono" style="font-size:12px;">${tp.size_bytes ? fmtBytes(tp.size_bytes) : '-'}</td>
+      <td class="muted" style="font-size:12px;">${esc(tp.config ? ((tp.config.memory_mb || '?') + ' MB · ' + (tp.config.vcpus || '?') + ' vCPU · ' + (tp.config.boot_type || 'bios')) : '-')}</td>
+      <td class="actions-cell">
+        <button class="btn btn-small btn-secondary" onclick="useVmTemplate('${esc(tp.slug)}')">Use template</button>
+        <button class="btn btn-small btn-danger" onclick="deleteVmTemplate('${esc(tp.slug)}', '${esc(tp.name)}')">Delete</button>
+      </td>
+    </tr>`).join('');
+}
+
+async function makeVmTemplate(vmName) {
+  const tplName = prompt(`Template name for "${vmName}":`, vmName + '-template');
+  if (!tplName) return;
+  try {
+    toast('Creating template (copying disk)…');
+    await api('/api/vms/templates', { method: 'POST', body: JSON.stringify({ name: tplName.trim(), source_vm: vmName }) });
+    toast('Template created: ' + tplName.trim(), 'success');
+    loadVMTemplates();
+  } catch (e) {
+    toast('Template failed: ' + e.message, 'error');
+  }
+}
+
+async function deleteVmTemplate(slug, name) {
+  if (!confirm(`Delete template "${name}" and its disk file? VMs cloned from it keep their own copies.`)) return;
+  try {
+    await api('/api/vms/templates/' + encodeURIComponent(slug), { method: 'DELETE' });
+    toast('Template deleted', 'success');
+    loadVMTemplates();
+  } catch (e) { toast('Delete failed: ' + e.message, 'error'); }
+}
+
+function useVmTemplate(slug) {
+  openCreateVMModal();
+  setTimeout(() => {
+    setVmCreateMode('template');
+    const sel = $('vm-template-select');
+    if (sel) { sel.value = slug; applyVmTemplatePreset(); }
+  }, 60);
+}
+
+function applyVmTemplatePreset() {
+  const sel = $('vm-template-select');
+  if (!sel) return;
+  const tp = _vmTemplates.find(x => x.slug === sel.value);
+  if (!tp || !tp.config) return;
+  const set = (id, v) => { const el = $(id); if (el && v !== undefined && v !== null) el.value = v; };
+  set('vm-mem', tp.config.memory_mb);
+  set('vm-cpus', tp.config.vcpus);
+  if (tp.config.network) set('vm-net', tp.config.network);
+  if (tp.config.boot_type) set('vm-boottype', tp.config.boot_type);
+}
+
+// ---------- Save-as-template (app / container) ----------
+async function saveAppAsTemplate(appName) {
+  const tplName = prompt(`Save app "${appName}" as a template named:`, appName);
+  if (!tplName) return;
+  try {
+    await api('/api/apps/templates/custom', { method: 'POST', body: JSON.stringify({ source_type: 'app', source_name: appName, name: tplName.trim() }) });
+    templatesCache = [];
+    toast('Template saved: ' + tplName.trim(), 'success');
+  } catch (e) { toast('Save template failed: ' + e.message, 'error'); }
+}
+
+async function saveContainerAsTemplate(containerName) {
+  const tplName = prompt(`Save container "${containerName}" as an app template named:`, containerName);
+  if (!tplName) return;
+  try {
+    await api('/api/apps/templates/custom', { method: 'POST', body: JSON.stringify({ source_type: 'container', source_name: containerName, name: tplName.trim() }) });
+    templatesCache = [];
+    toast('Template saved: ' + tplName.trim(), 'success');
+  } catch (e) { toast('Save template failed: ' + e.message, 'error'); }
 }
 
 // ---------- Terminal ----------

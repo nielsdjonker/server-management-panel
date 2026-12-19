@@ -7,6 +7,8 @@ import shlex
 from pathlib import Path
 from typing import Optional, Dict, Any, List
 
+from ..config import DATA_DIR as _DATA_DIR
+
 
 def _run(cmd, timeout=60, check=True):
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
@@ -567,8 +569,11 @@ def create_vm(spec: Dict[str, Any]):
     disk_path = spec.get("disk_path")
 
     mode = str(spec.get("mode") or "").lower().strip()
-    if mode not in ("iso", "import"):
-        mode = "import" if (spec.get("disk_image_path") and not iso) else "iso"
+    if mode not in ("iso", "import", "template"):
+        if spec.get("template_slug"):
+            mode = "template"
+        else:
+            mode = "import" if (spec.get("disk_image_path") and not iso) else "iso"
 
     boot_type = _normalize_boot_type(spec.get("boot_type") or "bios")
     boot_suffix = ",uefi" if boot_type == "uefi" else ""
@@ -592,6 +597,23 @@ def create_vm(spec: Dict[str, Any]):
         if not Path(OVMF_CODE).exists():
             raise RuntimeError(f"UEFI firmware not found ({OVMF_CODE}). Install the ovmf package.")
         base_cmd += ["--machine", "q35"]
+
+    if mode == "template":
+        slug = str(spec.get("template_slug") or "").strip()
+        if not slug:
+            raise ValueError("template_slug is required for template mode")
+        meta = get_vm_template(slug)
+        clone_path = clone_vm_template_disk(meta, name, spec.get("target_disk_gb"))
+        _net2 = parse_network_spec(network)
+        _bcmd = list(base_cmd)
+        if _net2.get("arg") and "--network" not in _bcmd:
+            _bcmd += ["--network", _net2["arg"]]
+        cmd = _bcmd + [
+            "--disk", f"path={clone_path},format=qcow2,bus=virtio",
+            "--boot", "hd,cdrom,network",
+        ]
+        r = _run(cmd, timeout=600)
+        return {"ok": True, "mode": "template", "disk": clone_path, "format": "qcow2", "output": (r.stdout + r.stderr).strip()}
 
     if mode == "import":
         image_path = spec.get("disk_image_path")
@@ -1187,6 +1209,120 @@ def edit_vm(name: str, spec: Dict[str, Any]) -> Dict[str, Any]:
             warnings.append(f"boot type: {e}")
 
     return {"ok": True, "name": final_name, "results": results, "warnings": warnings}
+
+
+
+# --- VM templates (full-copy clones) ---
+TEMPLATE_DIR = POOL_DIR / "templates"
+VM_TEMPLATES_META_DIR = _DATA_DIR / "vm-templates"
+
+
+def _tpl_slug(name: str) -> str:
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", str(name or "")).strip("-._") or "template"
+    return slug
+
+
+def _tpl_meta_path(slug: str) -> Path:
+    return VM_TEMPLATES_META_DIR / f"{_tpl_slug(slug)}.json"
+
+
+def create_vm_template(source_vm: str, template_name: str) -> Dict[str, Any]:
+    summary = summarize_vm(source_vm)
+    state = (summary.get("state") or "").lower()
+    if state in ("running", "paused"):
+        raise ValueError(f"VM '{source_vm}' is running - shut it down first, then make the template (offline disk copy).")
+    main_disk = next((d for d in summary.get("disks") or [] if d.get("device") != "cdrom" and d.get("source")), None)
+    if not main_disk:
+        raise ValueError(f"VM '{source_vm}' has no disk image to template")
+    slug = _tpl_slug(template_name or source_vm)
+    if _tpl_meta_path(slug).exists():
+        raise ValueError(f"A VM template named '{slug}' already exists")
+    src = Path(main_disk["source"])
+    dest = TEMPLATE_DIR / f"{slug}.qcow2"
+    def _sudo(*args, timeout=1800):
+        return _run(["sudo", "-n", *args], timeout=timeout)
+    _sudo("mkdir", "-p", str(TEMPLATE_DIR), timeout=30)
+    _sudo("qemu-img", "convert", "-O", "qcow2", str(src), str(dest), timeout=1800)
+    _sudo("chown", "libvirt-qemu:kvm", str(dest), timeout=30)
+    _sudo("chmod", "644", str(dest), timeout=30)
+    try:
+        coded_net = coded_network_for(summary, list_networks())
+    except Exception:
+        coded_net = "nat:default"
+    meta = {
+        "slug": slug,
+        "name": str(template_name or slug),
+        "source_vm": source_vm,
+        "disk_path": str(dest),
+        "size_bytes": _disk_virtual_size(str(dest)),
+        "config": {
+            "memory_mb": summary.get("memory_mb") or 2048,
+            "vcpus": summary.get("vcpus") or 2,
+            "network": coded_net,
+            "boot_order": summary.get("boot_order") or ["hd", "cdrom", "network"],
+            "boot_type": summary.get("boot_type") or "bios",
+        },
+    }
+    VM_TEMPLATES_META_DIR.mkdir(parents=True, exist_ok=True)
+    _tpl_meta_path(slug).write_text(json.dumps(meta, indent=2))
+    return meta
+
+
+def list_vm_templates() -> List[Dict[str, Any]]:
+    out = []
+    if not VM_TEMPLATES_META_DIR.exists():
+        return out
+    for mf in sorted(VM_TEMPLATES_META_DIR.glob("*.json")):
+        try:
+            meta = json.loads(mf.read_text())
+        except Exception:
+            continue
+        meta["missing"] = not _pool_exists(meta.get("disk_path") or "")
+        out.append(meta)
+    out.sort(key=lambda m: (m.get("name") or "").lower())
+    return out
+
+
+def get_vm_template(slug: str) -> Dict[str, Any]:
+    mf = _tpl_meta_path(slug)
+    if not mf.exists():
+        raise FileNotFoundError(f"VM template not found: {slug}")
+    return json.loads(mf.read_text())
+
+
+def delete_vm_template(slug: str) -> Dict[str, Any]:
+    meta = get_vm_template(slug)
+    dest = Path(meta.get("disk_path") or "")
+    # Only ever delete inside the templates pool dir
+    try:
+        if dest and TEMPLATE_DIR.resolve() in dest.resolve().parents:
+            _run(["sudo", "-n", "/usr/bin/rm", "-f", "--", str(dest)], timeout=60, check=False)
+    except Exception:
+        pass
+    try:
+        _tpl_meta_path(slug).unlink()
+    except Exception:
+        pass
+    return {"ok": True, "slug": slug}
+
+
+def clone_vm_template_disk(meta: Dict[str, Any], vm_name: str, target_disk_gb=None) -> str:
+    """Full-copy clone of a template disk into imports/<vm>.qcow2."""
+    src = Path(meta.get("disk_path") or "")
+    if not src.is_file() and not _pool_exists(str(src)):
+        raise FileNotFoundError(f"Template disk missing: {src}")
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", str(vm_name or "vm")).strip("_") or "vm"
+    dest_dir = POOL_DIR / "imports"
+    dest = dest_dir / f"{slug}.qcow2"
+    def _sudo(*args, timeout=1800):
+        return _run(["sudo", "-n", *args], timeout=timeout)
+    _sudo("mkdir", "-p", str(dest_dir), timeout=30)
+    _sudo("qemu-img", "convert", "-O", "qcow2", str(src), str(dest), timeout=1800)
+    _sudo("chown", "libvirt-qemu:kvm", str(dest), timeout=30)
+    _sudo("chmod", "644", str(dest), timeout=30)
+    if target_disk_gb:
+        _resize_staged_disk(str(dest), int(target_disk_gb))
+    return str(dest)
 
 
 def list_os_variants():

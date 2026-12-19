@@ -85,6 +85,46 @@ def create_token(username: str) -> str:
     return f"{payload_b}.{sig}"
 
 
+# --- Pairing tokens (multi-server master<->worker) -----------------------------
+# A long-lived token a master server presents to this worker. Rotating it
+# bumps the epoch in data/pairing_epoch.json, instantly invalidating old ones.
+from .config import DATA_DIR as _DATA_DIR
+
+_PAIRING_EPOCH_FILE = _DATA_DIR / "pairing_epoch.json"
+
+
+def _pairing_epoch() -> int:
+    try:
+        if _PAIRING_EPOCH_FILE.exists():
+            return int(json.loads(_PAIRING_EPOCH_FILE.read_text()).get("epoch", 0))
+    except Exception:
+        pass
+    return 0
+
+
+def create_pairing_token(username: str) -> str:
+    payload = {
+        "sub": username,
+        "kind": "pairing",
+        "epoch": _pairing_epoch(),
+        "exp": int(time.time()) + 10 * 365 * 24 * 3600,
+    }
+    payload_b = _b64encode(json.dumps(payload, separators=(",", ":")).encode())
+    sig = hmac.new(SECRET_KEY.encode(), payload_b.encode(), hashlib.sha256).hexdigest()
+    return f"{payload_b}.{sig}"
+
+
+def rotate_pairing_token_epoch() -> int:
+    new_epoch = _pairing_epoch() + 1
+    try:
+        _PAIRING_EPOCH_FILE.parent.mkdir(parents=True, exist_ok=True)
+        _PAIRING_EPOCH_FILE.write_text(json.dumps({"epoch": new_epoch}))
+        os.chmod(_PAIRING_EPOCH_FILE, 0o600)
+    except Exception:
+        pass
+    return new_epoch
+
+
 def _verify_token(token: str) -> Optional[dict]:
     try:
         payload_b, sig = token.rsplit(".", 1)
@@ -99,6 +139,8 @@ def _verify_token(token: str) -> Optional[dict]:
         return None
     if int(payload.get("exp", 0)) < int(time.time()):
         return None
+    if payload.get("kind") == "pairing" and int(payload.get("epoch", -1)) != _pairing_epoch():
+        return None  # pairing token was rotated/revoked
     return payload
 
 

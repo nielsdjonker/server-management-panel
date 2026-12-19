@@ -22,6 +22,7 @@ class CreateVM(BaseModel):
     iso_path: Optional[str] = None
     mode: Optional[str] = "iso"  # iso | import
     disk_image_path: Optional[str] = None  # .qcow2/.vdi/.img/.raw/.vmdk for import mode
+    template_slug: Optional[str] = None  # VM template slug for template mode
     target_disk_gb: Optional[int] = None  # optional: grow imported disk to at least this many GiB
     os_variant: str = "generic"
     boot_type: Optional[str] = "bios"  # bios (legacy SeaBIOS) | uefi (OVMF, e.g. HAOS/appliance images)
@@ -91,6 +92,36 @@ def delete(name: str, user=Depends(get_current_user)):
 def edit(name: str, body: EditVM, user=Depends(get_current_user)):
     try:
         return vm_service.edit_vm(name, body.model_dump())
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+class TemplateBody(BaseModel):
+    name: str = ""
+    source_vm: str = ""
+
+
+@router.get("/templates")
+def list_templates(user=Depends(get_current_user)):
+    return {"templates": vm_service.list_vm_templates()}
+
+
+@router.post("/templates")
+def create_template(body: TemplateBody, user=Depends(get_current_user)):
+    try:
+        return vm_service.create_vm_template(body.source_vm, body.name)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.delete("/templates/{slug}")
+def delete_template(slug: str, user=Depends(get_current_user)):
+    try:
+        return vm_service.delete_vm_template(slug)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 

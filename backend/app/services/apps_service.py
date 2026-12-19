@@ -7,7 +7,9 @@ import secrets
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 
-from ..config import APPS_DIR
+from ..config import APPS_DIR, DATA_DIR
+
+CUSTOM_TEMPLATES_FILE = DATA_DIR / "custom-templates.json"
 
 # App metadata stored as APPS_DIR/<name>/app.json
 # Compose files stored in APPS_DIR/<name>/docker-compose.yml
@@ -163,11 +165,29 @@ def create_app(spec: Dict[str, Any]):
         "created_by": "server-panel",
     }
 
-    # Build template
-    compose, files = _render_template(name, template, port, spec)
+    # Build template (built-in render or a saved custom template)
+    if isinstance(template, str) and template.startswith("custom:"):
+        ct = _custom_template_by_id(template)
+        if not ct:
+            raise ValueError(f"Custom template not found: {template}")
+        kind = ct.get("kind") or kind
+        meta["kind"] = kind
+        compose = ct.get("compose") or ""
+        files = dict(ct.get("files") or {})
+        if not spec.get("port"):
+            try:
+                extracted = _extract_first_port(compose, _validate_compose(compose))
+            except Exception:
+                extracted = None
+            if extracted:
+                meta["port"] = extracted
+    else:
+        compose, files = _render_template(name, template, port, spec)
     (p / "docker-compose.yml").write_text(compose)
     for rel, content in files.items():
-        fp = p / rel
+        fp = (p / rel).resolve()
+        if p.resolve() not in fp.parents and fp != p.resolve():
+            continue  # refuse path traversal from template files
         fp.parent.mkdir(parents=True, exist_ok=True)
         fp.write_text(content)
 
@@ -451,6 +471,139 @@ CMD ["npm", "start"]
 """
         return compose, files
 
+    if template == "wordpress":
+        db_pass = spec.get("db_pass") or secrets.token_urlsafe(12)
+        files["README.txt"] = "WordPress + MariaDB.\nDatabase password (generated): " + db_pass + "\nChange it in docker-compose.yml (both services) before exposing publicly.\n"
+        compose = f"""services:
+  db:
+    image: mariadb:11
+    container_name: app-{name}-db
+    environment:
+      MARIADB_DATABASE: "wordpress"
+      MARIADB_USER: "wordpress"
+      MARIADB_PASSWORD: "{db_pass}"
+      MARIADB_ROOT_PASSWORD: "{db_pass}"
+    volumes:
+      - ./dbdata:/var/lib/mysql
+    restart: unless-stopped
+  web:
+    image: wordpress:latest
+    container_name: app-{name}
+    depends_on:
+      - db
+    ports:
+      - "{port}:80"
+    environment:
+      WORDPRESS_DB_HOST: "db:3306"
+      WORDPRESS_DB_USER: "wordpress"
+      WORDPRESS_DB_PASSWORD: "{db_pass}"
+      WORDPRESS_DB_NAME: "wordpress"
+    volumes:
+      - ./wpdata:/var/www/html
+    restart: unless-stopped
+"""
+        return compose, files
+
+    if template == "uptime-kuma":
+        files["README.txt"] = "Uptime Kuma monitoring. Open the site and create the first admin account.\nData is stored in ./data.\n"
+        compose = f"""services:
+  uptime-kuma:
+    image: louislam/uptime-kuma:1
+    container_name: app-{name}
+    ports:
+      - "{port}:3001"
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
+"""
+        return compose, files
+
+    if template == "jellyfin":
+        files["README.txt"] = "Jellyfin media server. Put media in ./media (host path ./media is mounted at /media in the container).\nOpen the site to create the first admin/server wizard.\n"
+        files["media/.keep"] = ""
+        compose = f"""services:
+  jellyfin:
+    image: jellyfin/jellyfin:latest
+    container_name: app-{name}
+    ports:
+      - "{port}:8096"
+    environment:
+      TZ: "{spec.get('tz') or 'UTC'}"
+    volumes:
+      - ./config:/config
+      - ./cache:/cache
+      - ./media:/media
+    restart: unless-stopped
+"""
+        return compose, files
+
+    if template == "vaultwarden":
+        files["README.txt"] = "Vaultwarden (Bitwarden-compatible). Register the first account to become owner, then consider disabling signups in docker-compose.yml (SIGNUPS_ALLOWED=false).\n"
+        compose = f"""services:
+  vaultwarden:
+    image: vaultwarden/server:latest
+    container_name: app-{name}
+    ports:
+      - "{port}:80"
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
+"""
+        return compose, files
+
+    if template == "filebrowser":
+        files["README.txt"] = "File Browser. Files served from ./files (mounted at /srv).\nDefault first-login is usually admin/admin on a fresh database - change it immediately, or create users with: docker compose exec web filebrowser users add <name> <pass> --perm.admin\n"
+        files["files/.keep"] = ""
+        compose = f"""services:
+  web:
+    image: filebrowser/filebrowser:latest
+    container_name: app-{name}
+    ports:
+      - "{port}:80"
+    volumes:
+      - ./files:/srv
+      - ./dbdata:/database
+    restart: unless-stopped
+"""
+        return compose, files
+
+    if template == "gitea":
+        files["README.txt"] = "Gitea git server. SSH port is published as host port (panel port + 22).\nData is stored in ./data.\n"
+        compose = f"""services:
+  gitea:
+    image: gitea/gitea:latest
+    container_name: app-{name}
+    ports:
+      - "{port}:3000"
+      - "{port + 22}:22"
+    environment:
+      USER_UID: "1000"
+      USER_GID: "1000"
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
+"""
+        return compose, files
+
+    if template == "minecraft-bedrock":
+        mem = spec.get("memory") or "1G"
+        files["README.txt"] = "Minecraft Bedrock dedicated server (itzg/minecraft-bedrock-server).\nData is stored in ./data. Bedrock clients connect on UDP port " + str(port) + ".\n"
+        compose = f"""services:
+  bedrock:
+    image: itzg/minecraft-bedrock-server:latest
+    container_name: game-{name}
+    ports:
+      - "{port}:19132/udp"
+    environment:
+      EULA: "TRUE"
+      VERSION: "LATEST"
+      SERVER_NAME: "{name}"
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
+"""
+        return compose, files
+
     # Fallback: static
     return _render_template(name, "static-html", port, spec)
 
@@ -506,6 +659,139 @@ def _extract_first_port(content: str, parsed: Dict[str, Any]) -> Optional[int]:
         pass
     m = re.search(r"(?m)^\s*-\s*[\"']?(?:[0-9.]+:)?([0-9]{1,5}):[0-9]{1,5}", content)
     return int(m.group(1)) if m else None
+
+
+
+# --- Custom templates (saved from an app or a running container) ---
+def _load_custom_templates():
+    if not CUSTOM_TEMPLATES_FILE.exists():
+        return []
+    try:
+        data = json.loads(CUSTOM_TEMPLATES_FILE.read_text())
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def _save_custom_templates(items):
+    CUSTOM_TEMPLATES_FILE.parent.mkdir(parents=True, exist_ok=True)
+    CUSTOM_TEMPLATES_FILE.write_text(json.dumps(items, indent=2))
+
+
+def list_custom_templates():
+    return [
+        {"id": f"custom:{c.get('slug')}", "slug": c.get("slug"), "kind": c.get("kind") or "website",
+         "name": c.get("name") or c.get("slug"), "description": c.get("description") or "Custom template",
+         "custom": True, "source": c.get("source")}
+        for c in _load_custom_templates()
+    ]
+
+
+def _custom_template_by_id(tid: str):
+    slug = str(tid).split(":", 1)[-1]
+    for c in _load_custom_templates():
+        if c.get("slug") == slug:
+            return c
+    return None
+
+
+def save_custom_template(spec: Dict[str, Any]):
+    slug = _slugify(spec.get("slug") or spec.get("name") or "")
+    compose = str(spec.get("compose") or "")
+    _validate_compose(compose)
+    if not compose.endswith("\n"):
+        compose += "\n"
+    items = _load_custom_templates()
+    if any(c.get("slug") == slug for c in items):
+        raise ValueError(f"Template '{slug}' already exists")
+    low = compose.lower()
+    kind = spec.get("kind") or ("game" if any(k in low for k in ("minecraft", "valheim", "factorio", "cs2", "steamcmd", "terraria", "palworld")) else "website")
+    entry = {
+        "slug": slug,
+        "name": str(spec.get("name") or slug).strip() or slug,
+        "kind": kind,
+        "description": str(spec.get("description") or "").strip(),
+        "compose": compose,
+        "files": dict(spec.get("files") or {}),
+        "source": str(spec.get("source") or ""),
+    }
+    items.append(entry)
+    _save_custom_templates(items)
+    return entry
+
+
+def delete_custom_template(slug: str):
+    slug = _slugify(slug)
+    items = [c for c in _load_custom_templates() if c.get("slug") != slug]
+    _save_custom_templates(items)
+    return {"ok": True}
+
+
+def create_template_from_app(app_name: str, template_name: str):
+    app = get_app(app_name)
+    files = {}
+    total = 0
+    base = Path(app.get("dir") or "")
+    for fp in app.get("files") or []:
+        rel = fp.get("path") or ""
+        if rel in ("docker-compose.yml", "app.json") or rel.startswith("data/"):
+            continue
+        full = base / rel
+        try:
+            if not full.is_file() or full.stat().st_size > 200_000:
+                continue
+            content = full.read_text(encoding="utf-8")
+        except Exception:
+            continue
+        total += len(content)
+        if total > 500_000:
+            break
+        files[rel] = content
+    return save_custom_template({
+        "name": template_name, "kind": app.get("kind"), "compose": app.get("compose") or "",
+        "files": files, "source": f"app:{app_name}",
+        "description": f"Saved from app {app_name}",
+    })
+
+
+def create_template_from_container(container_name: str, template_name: str):
+    from . import docker_service
+    s = docker_service.summarize_container(container_name)
+    svc_name = re.sub(r"[^a-z0-9-]+", "-", (container_name or "app").lower()).strip("-") or "app"
+    svc: Dict[str, Any] = {}
+    if s.get("image"):
+        svc["image"] = s["image"]
+    env = [e for e in (s.get("env") or []) if not str(e).startswith("PATH=")]
+    if env:
+        svc["environment"] = env
+    if s.get("ports"):
+        svc["ports"] = [str(x) for x in s["ports"]]
+    if s.get("volumes"):
+        svc["volumes"] = [str(x) for x in s["volumes"]]
+    if s.get("restart") and s["restart"] != "no":
+        svc["restart"] = s["restart"]
+    if s.get("cmd"):
+        svc["command"] = s["cmd"]
+    if s.get("entrypoint"):
+        svc["entrypoint"] = s["entrypoint"] if len(s["entrypoint"]) > 1 else s["entrypoint"][0]
+    if s.get("user"):
+        svc["user"] = s["user"]
+    if s.get("working_dir"):
+        svc["working_dir"] = s["working_dir"]
+    if s.get("privileged"):
+        svc["privileged"] = True
+    if s.get("network") and s["network"] not in ("", "default", "bridge"):
+        svc["network_mode"] = s["network"]
+    try:
+        import yaml
+        compose = yaml.safe_dump({"services": {svc_name: svc}}, sort_keys=False)
+    except Exception:
+        raise RuntimeError("PyYAML is required to generate a compose template from a container")
+    return save_custom_template({
+        "name": template_name, "compose": compose, "files": {},
+        "source": f"container:{container_name}",
+        "description": f"Saved from container {container_name}",
+    })
 
 
 def import_compose(spec: Dict[str, Any]):
@@ -613,4 +899,11 @@ def list_templates():
         {"id": "factorio", "kind": "game", "name": "Factorio", "description": "Factorio dedicated server (stable)."},
         {"id": "cs2", "kind": "game", "name": "Counter-Strike 2", "description": "CS2 dedicated server (SteamCMD-based). Large download; GSLT optional."},
         {"id": "steamcmd-generic", "kind": "game", "name": "Generic SteamCMD", "description": "Base SteamCMD container you can customize for other Steam servers."},
-    ]
+        {"id": "wordpress", "kind": "website", "name": "WordPress (+ MariaDB)", "description": "WordPress site with database. A DB password is generated into the compose file."},
+        {"id": "uptime-kuma", "kind": "website", "name": "Uptime Kuma (monitoring)", "description": "Self-hosted uptime/status monitoring with alerts."},
+        {"id": "jellyfin", "kind": "website", "name": "Jellyfin (media server)", "description": "Jellyfin streaming server. Put media files in ./media."},
+        {"id": "vaultwarden", "kind": "website", "name": "Vaultwarden (passwords)", "description": "Lightweight Bitwarden-compatible password manager server."},
+        {"id": "filebrowser", "kind": "website", "name": "File Browser (web files)", "description": "Web file manager over ./files. Change the default admin password after first login."},
+        {"id": "gitea", "kind": "website", "name": "Gitea (git hosting)", "description": "Gitea git server with SSH published on port+22."},
+        {"id": "minecraft-bedrock", "kind": "game", "name": "Minecraft Bedrock", "description": "Bedrock dedicated server (console/mobile clients, UDP)."},
+    ] + list_custom_templates()
