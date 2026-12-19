@@ -82,16 +82,21 @@ now reports each app's container names for this) with a
 Websites/Game servers/Docker containers filter, then the Docker
 images table. `install.sh`/old `docker` bookmarks
 redirect to Apps automatically. Compose import lives in the
-**New app** popup (Type → *Import compose .yml*: paste, upload, or
+**New app** popup (Type → *compose.yml*: paste, upload, or
 load from a server path), and an app's classification
 (Website/Game server/Docker container) can be reassigned any time in
 its **Manage** popup (Type → Save type; metadata only).
 One-click templates — each app gets its own folder under
 `data/apps/<name>/` with an editable `docker-compose.yml`:
 
-- **Websites:** Static HTML (Nginx), Python (Flask), Node.js (Express), File Server (Samba/SMB)
-- **Game servers:** Minecraft (Paper), Valheim, Factorio, Counter-Strike 2,
+- **Websites:** Static HTML (Nginx), Python (Flask), Node.js (Express),
+  WordPress (+MariaDB), Nextcloud (+MariaDB), Jellyfin, Vaultwarden,
+  Uptime Kuma, File Browser, Gitea, Mealie (recipes), Syncthing
+- **Game servers:** Minecraft (Paper), Minecraft Bedrock, Valheim,
+  Factorio, Counter-Strike 2, Satisfactory, Rust, Terraria,
   generic SteamCMD
+- **Docker / infrastructure:** Traefik Proxy, Samba file server,
+  AdGuard Home (DNS), Portainer CE, Watchtower (auto-updates)
 - **Import compose:** paste a `docker-compose.yml`, upload a `.yml` from your
   device, or load one from a path on the server — validated, optionally
   auto-started. Published host port is detected automatically.

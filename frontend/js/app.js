@@ -685,6 +685,7 @@ async function openCreateAppModal() {
   }
   const web = templatesCache.filter(t => t.kind === 'website');
   const game = templatesCache.filter(t => t.kind === 'game');
+  const docker = templatesCache.filter(t => t.kind === 'docker');
   const renderTpl = (t) => `
     <div class="template-option" data-template="${esc(t.id)}" data-kind="${esc(t.kind)}" onclick="selectTemplate(this)">
       <span class="t-name">${esc(t.name)}</span>
@@ -703,6 +704,7 @@ async function openCreateAppModal() {
       <div class="tabs" style="margin-bottom:0">
         <button type="button" class="tab active" id="create-kind-website" onclick="setCreateKind('website')">Website</button>
         <button type="button" class="tab" id="create-kind-game" onclick="setCreateKind('game')">Game server</button>
+        <button type="button" class="tab" id="create-kind-docker" onclick="setCreateKind('docker')">Docker</button>
         <button type="button" class="tab" id="create-kind-import" onclick="setCreateKind('import')">compose.yml</button>
       </div>
     </div>
@@ -734,6 +736,10 @@ async function openCreateAppModal() {
       <div class="field"><span>Game server template</span></div>
       <div class="template-grid" id="templates-game">${game.map(renderTpl).join('')}</div>
     </div>
+    <div id="template-section-docker" style="display:none">
+      <div class="field"><span>Docker / infrastructure template</span></div>
+      <div class="template-grid" id="templates-docker">${docker.map(renderTpl).join('')}</div>
+    </div>
     <div id="create-extra-fields"></div>
     <div id="create-app-error" class="form-error" style="display:none"></div>
   `, `
@@ -751,9 +757,11 @@ function setCreateKind(kind) {
   createKind = kind;
   $('create-kind-website').classList.toggle('active', kind === 'website');
   $('create-kind-game').classList.toggle('active', kind === 'game');
+  $('create-kind-docker').classList.toggle('active', kind === 'docker');
   $('create-kind-import').classList.toggle('active', kind === 'import');
   $('template-section-website').style.display = kind === 'website' ? 'block' : 'none';
   $('template-section-game').style.display = kind === 'game' ? 'block' : 'none';
+  $('template-section-docker').style.display = kind === 'docker' ? 'block' : 'none';
   $('template-section-import').style.display = kind === 'import' ? 'block' : 'none';
   const pf = $('new-app-port-field'); if (pf) pf.style.display = kind === 'import' ? 'none' : '';
   const btn = $('create-app-btn'); if (btn) btn.textContent = kind === 'import' ? 'Import & create app' : 'Create app';
@@ -794,7 +802,11 @@ function renderCreateExtraFields() {
     html = `
       <label class="field"><span>Steam App ID</span><input type="text" id="new-app-steamid" placeholder="e.g. 896660" />
       <div class="field-hint">You will likely need to edit docker-compose.yml after creation to set the correct command/ports for your game.</div></label>`;
-  } else if (id === 'wordpress') {
+  } else if (id === 'rust') {
+    html = `
+      <label class="field"><span>RCON password (optional)</span><input type="text" id="new-app-rconpass" placeholder="Leave empty to auto-generate" />
+      <div class="field-hint">Used by the Rust RCON tool/API. Find it in docker-compose.yml after creation.</div></label>`;
+  } else if (id === 'wordpress' || id === 'nextcloud') {
     html = `
       <label class="field"><span>Database password (optional)</span><input type="text" id="new-app-dbpass" placeholder="Leave empty to auto-generate" />
       <div class="field-hint">Used for both MariaDB and WordPress in the generated compose file.</div></label>`;
@@ -847,6 +859,7 @@ async function submitCreateApp() {
   const gslt = $('new-app-gslt'); if (gslt) body.gslt = gslt.value.trim();
   const steamid = $('new-app-steamid'); if (steamid) body.steam_appid = steamid.value.trim();
   const dbpass = $('new-app-dbpass'); if (dbpass) body.db_pass = dbpass.value.trim();
+  const rconpass = $('new-app-rconpass'); if (rconpass) body.rcon_pass = rconpass.value.trim();
   const share = $('new-app-share'); if (share) body.share_name = share.value.trim();
   const smbUser = $('new-app-smb-user'); if (smbUser) body.smb_user = smbUser.value.trim();
   const smbPass = $('new-app-smb-pass'); if (smbPass) body.smb_pass = smbPass.value.trim();

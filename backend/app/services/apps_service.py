@@ -639,6 +639,184 @@ CMD ["npm", "start"]
 """
         return compose, files
 
+    if template == "nextcloud":
+        db_pass = spec.get("db_pass") or secrets.token_urlsafe(12)
+        files["README.txt"] = "Nextcloud (Apache) + MariaDB. Open http://<server-ip>:" + str(port) + " and create the admin account. Database password is in docker-compose.yml (DB_PASS).\n"
+        compose = f"""services:
+  app:
+    image: nextcloud:apache
+    container_name: app-{name}
+    ports:
+      - "{port}:80"
+    volumes:
+      - ./data:/var/www/html/data
+    environment:
+      MYSQL_HOST: db
+      MYSQL_DATABASE: nextcloud
+      MYSQL_USER: nextcloud
+      MYSQL_PASSWORD: "{db_pass}"
+    depends_on:
+      - db
+    restart: unless-stopped
+  db:
+    image: mariadb:11
+    container_name: app-{name}-db
+    volumes:
+      - ./dbdata:/var/lib/mysql
+    environment:
+      MARIADB_ROOT_PASSWORD: "{db_pass}"
+      MARIADB_DATABASE: nextcloud
+      MARIADB_USER: nextcloud
+      MARIADB_PASSWORD: "{db_pass}"
+    restart: unless-stopped
+"""
+        return compose, files
+
+    if template == "mealie":
+        files["README.txt"] = "Mealie recipe manager. First start creates an account (default admin: change.me@example.com / changeme — change the password immediately). Data in ./data.\n"
+        compose = f"""services:
+  app:
+    image: ghcr.io/mealie-recipes/mealie:latest
+    container_name: app-{name}
+    ports:
+      - "{port}:9000"
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
+"""
+        return compose, files
+
+    if template == "syncthing":
+        files["README.txt"] = "Syncthing file sync. Web UI on the app port (set a GUI password in Settings). Sync folders go to ./data.\n"
+        compose = f"""services:
+  app:
+    image: syncthing/syncthing:latest
+    container_name: app-{name}
+    hostname: {name}
+    ports:
+      - "{port}:8384"
+    volumes:
+      - ./data:/var/syncthing
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+    restart: unless-stopped
+"""
+        return compose, files
+
+    if template == "adguard-home":
+        files["README.txt"] = "AdGuard Home DNS filtering. Setup wizard: web interface port 3000 (mapped to the app port), DNS port 53 (published on 53/tcp+udp — check nothing else uses 53 first). Point your router/devices' DNS at this server.\n"
+        compose = f"""services:
+  app:
+    image: adguard/adguardhome:latest
+    container_name: app-{name}
+    ports:
+      - "{port}:3000"
+      - "53:53/tcp"
+      - "53:53/udp"
+    volumes:
+      - ./work:/opt/adguardhome/work
+      - ./conf:/opt/adguardhome/conf
+    restart: unless-stopped
+"""
+        return compose, files
+
+    if template == "portainer":
+        files["README.txt"] = "Portainer CE (Docker management UI). First user created on first visit. Uses the host Docker socket (read/write — treat like admin access).\n"
+        compose = f"""services:
+  app:
+    image: portainer/portainer-ce:latest
+    container_name: app-{name}
+    ports:
+      - "{port}:9000"
+    volumes:
+      - ./data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    restart: unless-stopped
+"""
+        return compose, files
+
+    if template == "watchtower":
+        files["README.txt"] = "Watchtower: automatically updates running containers daily (cleanup removes old images). It can restart containers if an update breaks them — check logs after the first runs.\n"
+        compose = f"""services:
+  app:
+    image: containrrr/watchtower:latest
+    container_name: app-{name}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      TZ: "UTC"
+    command: --cleanup --interval 86400
+    restart: unless-stopped
+"""
+        return compose, files
+
+    if template == "satisfactory":
+        files["README.txt"] = "Satisfactory dedicated server (wolveix image). ~8 GB download on first start; 8-16 GB RAM recommended. Saves/config in ./data (=/config in container). Ports: game 7777/udp (app port), beacon/query 8888 (app port +1 udp, +2 tcp).\n"
+        compose = f"""services:
+  app:
+    image: wolveix/satisfactory-server:latest
+    container_name: game-{name}
+    ports:
+      - "{port}:7777/udp"
+      - "{port+1}:8888/udp"
+      - "{port+2}:8888/tcp"
+    volumes:
+      - ./data:/config
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+    restart: unless-stopped
+    tty: true
+    stdin_open: true
+"""
+        return compose, files
+
+    if template == "rust":
+        rcon_pass = spec.get("rcon_pass") or secrets.token_urlsafe(10)
+        files["README.txt"] = "Rust server (didstopia image): installs/updates on startup (large download). Game port = app port (udp+tcp), query = +1/udp, RCON = +2/tcp with the password in docker-compose.yml (RUST_RCON_PASSWORD). Server files persist in ./data.\n"
+        compose = f"""services:
+  app:
+    image: didstopia/rust-server:latest
+    container_name: game-{name}
+    ports:
+      - "{port}:28015/udp"
+      - "{port}:28015/tcp"
+      - "{port+1}:28016/udp"
+      - "{port+2}:28082/tcp"
+    volumes:
+      - ./data/identity:/steamcmd/rust/server/docker
+      - ./data/serverfiles:/steamcmd/rust
+    environment:
+      RUST_SERVER_NAME: "{name}"
+      RUST_SERVER_SEED: "12345"
+      RUST_SERVER_WORLDSIZE: "3500"
+      RUST_SERVER_MAXPLAYERS: "50"
+      RUST_RCON_PORT: "28082"
+      RUST_RCON_PASSWORD: "{rcon_pass}"
+    restart: unless-stopped
+    tty: true
+    stdin_open: true
+"""
+        return compose, files
+
+    if template == "terraria":
+        files["README.txt"] = "Terraria server (ryshe image, vanilla). First start auto-creates a medium world (size 2) in ./world — change the command in docker-compose.yml (-autocreate 1/2/3, add -password <pw> and -motd) before first start if you want options. Port: app port -> 7777/tcp.\n"
+        compose = f"""services:
+  app:
+    image: ryshe/terraria:latest
+    container_name: game-{name}
+    ports:
+      - "{port}:7777/tcp"
+    volumes:
+      - ./world:/root/.local/share/Terraria/Worlds
+    command: ["-world", "/root/.local/share/Terraria/Worlds/{name}.wld", "-autocreate", "2"]
+    restart: unless-stopped
+    tty: true
+    stdin_open: true
+"""
+        return compose, files
+
     if template == "traefik-proxy":
         files["README.txt"] = (
             "Traefik reverse proxy (managed by this panel).\n"
@@ -1029,7 +1207,7 @@ def list_templates():
         {"id": "static-html", "kind": "website", "name": "Static HTML (Nginx)", "description": "Simple static website served by Nginx. Great for a home page or landing page."},
         {"id": "python-flask", "kind": "website", "name": "Python (Flask)", "description": "Python web app with Flask + Gunicorn. Edit app.py and restart."},
         {"id": "node-express", "kind": "website", "name": "Node.js (Express)", "description": "Node.js web app with Express. Edit server.js and restart."},
-        {"id": "samba-fileserver", "kind": "website", "name": "File Server (Samba/SMB)", "description": "Network file share (SMB) for your home network. Stores files in ./data."},
+        {"id": "samba-fileserver", "kind": "docker", "name": "File Server (Samba/SMB)", "description": "Network file share (SMB) for your home network. Stores files in ./data."},
         {"id": "minecraft", "kind": "game", "name": "Minecraft (Paper)", "description": "Minecraft server using itzg/minecraft-server. Easy version/type config."},
         {"id": "valheim", "kind": "game", "name": "Valheim", "description": "Valheim dedicated server. Configure name/password in compose."},
         {"id": "factorio", "kind": "game", "name": "Factorio", "description": "Factorio dedicated server (stable)."},
@@ -1042,5 +1220,14 @@ def list_templates():
         {"id": "filebrowser", "kind": "website", "name": "File Browser (web files)", "description": "Web file manager over ./files. Change the default admin password after first login."},
         {"id": "gitea", "kind": "website", "name": "Gitea (git hosting)", "description": "Gitea git server with SSH published on port+22."},
         {"id": "minecraft-bedrock", "kind": "game", "name": "Minecraft Bedrock", "description": "Bedrock dedicated server (console/mobile clients, UDP)."},
-        {"id": "traefik-proxy", "kind": "website", "name": "Traefik Proxy", "description": "Traefik reverse proxy on 80/443 with Cloudflare DNS-01/wildcard HTTPS + Docker label discovery. Managed from the Settings page (HTTPS/cert settings) and Proxy page (hosts)."},
+        {"id": "traefik-proxy", "kind": "docker", "name": "Traefik Proxy", "description": "Traefik reverse proxy on 80/443 with Cloudflare DNS-01/wildcard HTTPS + Docker label discovery. Managed from the Settings page (HTTPS/cert settings) and Proxy page (hosts)."},
+        {"id": "nextcloud", "kind": "website", "name": "Nextcloud (files, + MariaDB)", "description": "Self-hosted cloud files/calendar/contacts with MariaDB; a DB password is generated into the compose file."},
+        {"id": "mealie", "kind": "website", "name": "Mealie (recipes)", "description": "Recipe manager and meal planner. Default first login: change.me@example.com / changeme (change it!)."},
+        {"id": "syncthing", "kind": "website", "name": "Syncthing (file sync)", "description": "Peer-to-peer file sync between your devices; web UI on the app port, set a GUI password."},
+        {"id": "adguard-home", "kind": "docker", "name": "AdGuard Home (DNS filtering)", "description": "Network-wide ad/tracker blocking DNS. Web UI on the app port; DNS published on host port 53 (tcp+udp)."},
+        {"id": "portainer", "kind": "docker", "name": "Portainer CE (Docker UI)", "description": "Web UI to manage Docker containers/images/networks/stacks via the host Docker socket."},
+        {"id": "watchtower", "kind": "docker", "name": "Watchtower (auto-updates)", "description": "Automatically updates running containers daily and cleans old images. No web UI."},
+        {"id": "satisfactory", "kind": "game", "name": "Satisfactory", "description": "Satisfactory dedicated server (wolveix image). ~8 GB first download; 8-16 GB RAM recommended."},
+        {"id": "rust", "kind": "game", "name": "Rust", "description": "Rust dedicated server (didstopia image, installs on startup). RCON password generated into the compose file; game/query/RCON ports are app port/+1/+2."},
+        {"id": "terraria", "kind": "game", "name": "Terraria", "description": "Terraria vanilla server (ryshe image). First start auto-creates a medium world; edit the command in the compose file for size/password."},
     ] + list_custom_templates()
