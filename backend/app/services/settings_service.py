@@ -1,0 +1,169 @@
+"""Panel-level one-time settings (Settings page).
+
+Currently: the panel TCP port. Changing it writes a systemd drop-in
+(/etc/systemd/system/server-panel.service.d/port.conf) overriding the
+unit's Environment + ExecStart, opens the port in UFW, and restarts the
+panel service. Rollback = set the port back here (or delete the drop-in
+and daemon-reload). The installer re-uses the saved port from
+data/panel_settings.json when no explicit --port is given.
+"""
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from typing import Any, Dict
+
+from ..config import DATA_DIR, PANEL_HOST, PANEL_PORT
+
+SETTINGS_FILE = DATA_DIR / "panel_settings.json"
+DROPIN_PATH = "/etc/systemd/system/server-panel.service.d/port.conf"
+DROPIN_DIR = "/etc/systemd/system/server-panel.service.d"
+SERVICE_NAME = "server-panel"
+RESERVED_PORTS = {80, 443, 2019, 2375, 2376, 9090}
+
+
+def _project_root() -> Path:
+    # backend/app/services/settings_service.py -> project root is parents[3]
+    return Path(__file__).resolve().parents[3]
+
+
+def _load_saved() -> Dict[str, Any]:
+    try:
+        data = json.loads(SETTINGS_FILE.read_text())
+        return data if isinstance(data, dict) else {}
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {}
+
+
+def get_settings() -> Dict[str, Any]:
+    saved = _load_saved()
+    saved_port = saved.get("port")
+    return {
+        "port": PANEL_PORT,
+        "host": PANEL_HOST,
+        "saved_port": int(saved_port) if isinstance(saved_port, int) else None,
+        "dropin_path": DROPIN_PATH,
+        "dropin_active": Path(DROPIN_PATH).exists(),
+        "python": sys.executable,
+    }
+
+
+def _validate_port(port: Any) -> int:
+    try:
+        port = int(port)
+    except (TypeError, ValueError):
+        raise ValueError("Port must be a number")
+    if not (1024 <= port <= 65535):
+        raise ValueError("Port must be between 1024 and 65535")
+    if port in RESERVED_PORTS:
+        raise ValueError(f"Port {port} is reserved (proxy/system) — pick another one")
+    return port
+
+
+def _port_free(port: int) -> bool:
+    if port == PANEL_PORT:
+        return True
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        # SO_REUSEADDR: a just-vacated port (e.g. changing back to the
+        # previous panel port) sits in TIME_WAIT and must still count
+        # as free — uvicorn binds with reuse too.
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("0.0.0.0", port))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def _dropin_content(port: int) -> str:
+    root = str(_project_root())
+    py = sys.executable
+    return (
+        "# Written by the panel Settings page (port change) - do not edit by hand.\n"
+        "# Rollback: set the port back on the Settings page, or delete this file,\n"
+        "# then run: sudo systemctl daemon-reload && sudo systemctl restart server-panel\n"
+        "[Service]\n"
+        f"Environment=PANEL_HOST={PANEL_HOST}\n"
+        f"Environment=PANEL_PORT={port}\n"
+        "ExecStart=\n"
+        f"ExecStart={py} -m uvicorn backend.app.main:app --host {PANEL_HOST} --port {port}\n"
+        f"WorkingDirectory={root}\n"
+    )
+
+
+def _run(cmd, timeout=30, check=False):
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    if check and r.returncode != 0:
+        err = (r.stderr or r.stdout).strip()
+        raise RuntimeError(err or f"Command failed: {' '.join(map(str, cmd))}")
+    return r
+
+
+def _restart_service():
+    _run(["sudo", "-n", "systemctl", "restart", SERVICE_NAME], timeout=60)
+
+
+def apply_port(port: Any) -> Dict[str, Any]:
+    port = _validate_port(port)
+    warnings = []
+    if port == PANEL_PORT:
+        # Persist as the saved desired port; nothing to restart.
+        SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        SETTINGS_FILE.write_text(json.dumps({"port": port}, indent=2))
+        return {"ok": True, "port": port, "restart_scheduled": False, "warnings": warnings}
+    if not _port_free(port):
+        raise ValueError(f"Port {port} is already in use on this server — pick a free port")
+
+    root = _project_root()
+    staging = DATA_DIR / "server-panel-port.conf"
+    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    staging.write_text(_dropin_content(port))
+    try:
+        os.chmod(staging, 0o644)
+    except OSError:
+        pass
+
+    r = _run(["sudo", "-n", "mkdir", "-p", DROPIN_DIR])
+    if r.returncode != 0:
+        raise RuntimeError(f"Could not create systemd drop-in dir: {(r.stderr or r.stdout).strip()[:200]}")
+    r = _run(["sudo", "-n", "cp", str(staging), DROPIN_PATH])
+    if r.returncode != 0:
+        raise RuntimeError(f"Could not install systemd drop-in: {(r.stderr or r.stdout).strip()[:200]}")
+    r = _run(["sudo", "-n", "systemctl", "daemon-reload"])
+    if r.returncode != 0:
+        warnings.append(
+            "Drop-in written but 'systemctl daemon-reload' failed (sudoers may be "
+            "out of date — re-run sudo ./install.sh). Run it manually, then restart "
+            f"the panel, or the new port {port} will not take effect.")
+    # Open the new port in the host firewall (old port rule is left in place
+    # so a rollback by setting the old port back still works).
+    if shutil.which("ufw") or Path("/usr/sbin/ufw").exists():
+        r = _run(["sudo", "-n", "/usr/sbin/ufw", "allow", f"{port}/tcp",
+                  "comment", "VoidServer panel"], timeout=30)
+        if r.returncode != 0:
+            warnings.append(f"Could not open port {port} in UFW: {(r.stderr or r.stdout).strip()[:160]}")
+
+    SETTINGS_FILE.write_text(json.dumps({"port": port}, indent=2))
+    try:
+        os.chmod(SETTINGS_FILE, 0o600)
+    except OSError:
+        pass
+
+    # Restart shortly after the HTTP response has been sent (this very
+    # request runs on the old port and will drop when the service stops).
+    threading.Timer(1.0, _restart_service).start()
+    return {
+        "ok": True,
+        "port": port,
+        "previous_port": PANEL_PORT,
+        "restart_scheduled": True,
+        "warnings": warnings,
+        "note": f"Panel restarting on port {port} — reconnect at http://<server-ip>:{port}",
+    }

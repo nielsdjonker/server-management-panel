@@ -80,7 +80,8 @@ Usage: sudo $0 [--user USER] [--port PORT] [--panel-dir DIR] [--skip-apt] [--upd
   --panel-dir DIR  Panel folder (contains requirements.txt + backend/)
   --detect-only    Only print the detected panel folder and exit
   --user USER   OS user the panel runs as (default: the sudo user)
-  --port PORT   Panel TCP port (default: 8443)
+  --port PORT   Panel TCP port (default: 8443, or the port saved on the
+                Settings page; can also be changed later in the panel)
   --skip-apt    Skip apt-get update/install (only refresh venv + service)
   --update      Pull the latest panel code first (git checkouts only, fast-forward),
                 then install/refresh deps + service and restart. Your data/ folder
@@ -91,7 +92,7 @@ EOF
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --port) PANEL_PORT="${2:?--port needs a value}"; shift 2 ;;
+    --port) PANEL_PORT="${2:?--port needs a value}"; PORT_EXPLICIT=1; shift 2 ;;
     --user) PANEL_USER="${2:?--user needs a value}"; shift 2 ;;
     --skip-apt) SKIP_APT=1; shift ;;
     --update) UPDATE_CODE=1; shift ;;
@@ -223,12 +224,9 @@ if [ "$SKIP_APT" -eq 0 ]; then
     libvirt-daemon-system libvirt-clients virtinst \
     bridge-utils osinfo-db-tools \
     ufw curl git avahi-daemon
-  # Reverse proxy (panel Proxy page). Best-effort: the panel also supports
-  # running Caddy as the bundled caddy-proxy Docker app if the distro has
-  # no caddy package, so a failure here must not abort the install.
-  log "Installing Caddy (reverse proxy)..."
-  run_root apt-get install -y caddy || warn "caddy package not available on this distro - the panel will use the caddy-proxy Docker app instead."
-  run_root systemctl enable caddy >/dev/null 2>&1 || true
+  # Reverse proxy: the panel's Traefik app (Apps page template "Traefik Proxy")
+  # runs as a Docker container managed from the Settings/Proxy pages —
+  # nothing proxy-related needs installing on the host any more.
 else
   warn "Skipping apt (--skip-apt). Docker/libvirt must already be installed."
 fi
@@ -250,7 +248,7 @@ log "Installing restricted sudo rules for the panel user..."
 SUDOERS_TMP="$(mktemp)"
 cat > "$SUDOERS_TMP" <<EOF
 # SMPV2 panel: only the exact commands the panel itself runs as root.
-$PANEL_USER ALL=(root) NOPASSWD: /usr/bin/systemctl start *, /usr/bin/systemctl stop *, /usr/bin/systemctl restart *, /usr/bin/systemctl enable *, /usr/bin/systemctl disable *, /usr/bin/systemctl is-active *, /usr/bin/virt-install *, /usr/bin/cp *, /usr/bin/chown *, /usr/bin/mkdir *, /usr/bin/chmod *, /usr/bin/install *, /usr/bin/qemu-img *, /usr/sbin/ufw *, /usr/bin/test *, /usr/bin/find *, /usr/bin/rm *, /usr/bin/systemctl reboot, /usr/bin/systemctl poweroff, /usr/bin/caddy validate *, /usr/bin/caddy reload *, /usr/bin/caddy adapt *, /usr/bin/caddy fmt *
+$PANEL_USER ALL=(root) NOPASSWD: /usr/bin/systemctl start *, /usr/bin/systemctl stop *, /usr/bin/systemctl restart *, /usr/bin/systemctl enable *, /usr/bin/systemctl disable *, /usr/bin/systemctl is-active *, /usr/bin/systemctl daemon-reload, /usr/bin/virt-install *, /usr/bin/cp *, /usr/bin/chown *, /usr/bin/mkdir *, /usr/bin/chmod *, /usr/bin/install *, /usr/bin/qemu-img *, /usr/sbin/ufw *, /usr/bin/test *, /usr/bin/find *, /usr/bin/rm *, /usr/bin/systemctl reboot, /usr/bin/systemctl poweroff
 EOF
 run_root install -m 440 "$SUDOERS_TMP" /etc/sudoers.d/server-panel
 rm -f "$SUDOERS_TMP"
@@ -288,6 +286,16 @@ fi
 log "Preflight import OK."
 
 # --- 5. systemd service ---------------------------------------------------------
+# Respect a port changed on the Settings page (data/panel_settings.json)
+# unless --port was given explicitly. The drop-in written by the panel
+# itself also carries over (install.sh does not delete .d/ drop-ins).
+if [ -z "${PORT_EXPLICIT:-}" ] && [ -f "$PANEL_DIR/data/panel_settings.json" ]; then
+  SAVED_PORT="$(grep -oE '"port"[[:space:]]*:[[:space:]]*[0-9]+' "$PANEL_DIR/data/panel_settings.json" | grep -oE '[0-9]+$' | head -1 || true)"
+  if [ -n "$SAVED_PORT" ]; then
+    log "Using panel port $SAVED_PORT from Settings (data/panel_settings.json). Pass --port to override."
+    PANEL_PORT="$SAVED_PORT"
+  fi
+fi
 progress "Installing systemd service"
 log "Installing systemd service ($SERVICE_NAME)..."
 UNIT_TMP="$(mktemp)"

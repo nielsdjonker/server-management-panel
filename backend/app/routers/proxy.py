@@ -32,7 +32,7 @@ def get_status(user=Depends(get_current_user)):
 
 
 class ProxySettingsIn(BaseModel):
-    backend: Optional[str] = None  # caddy | traefik
+    backend: Optional[str] = None  # ignored: Traefik is the only backend since v0.1.11
     acme_email: Optional[str] = None
     wildcard_domain: Optional[str] = None
     cloudflare_token: Optional[str] = None  # empty = keep existing

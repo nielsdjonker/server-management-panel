@@ -18,7 +18,7 @@ const state = {
 
 // ---------- Remember where the user was (survives refresh) ----------
 const UI_STATE_KEY = 'panel.ui.v1';
-const VALID_PAGES = ['dashboard','apps','proxy','docker','vms','files','schedules','services','firewall','servers','terminal'];
+const VALID_PAGES = ['dashboard','apps','proxy','docker','vms','files','schedules','services','firewall','servers','terminal','settings'];
 function loadUiState() {
   try { return JSON.parse(localStorage.getItem(UI_STATE_KEY) || '{}') || {}; } catch { return {}; }
 }
@@ -234,13 +234,14 @@ const pageMeta = {
   apps: { title: 'Apps & Game Servers', sub: 'Deploy and manage containerized websites and game servers' },
   docker: { title: 'Docker', sub: 'Containers and images on this host' },
   vms: { title: 'Virtual Machines', sub: 'KVM/libvirt virtual machines' },
-  proxy: { title: 'Proxy (domains)', sub: 'Caddy/Traefik reverse proxy: domains/IPs → backends' },
+  proxy: { title: 'Proxy (domains)', sub: 'Traefik reverse proxy: domains/IPs → backends' },
   files: { title: 'Files', sub: 'Browse and manage server files' },
   services: { title: 'Services', sub: 'Systemd services on this host' },
   firewall: { title: 'Firewall', sub: 'UFW host firewall rules and ports' },
   schedules: { title: 'Schedules', sub: 'Scheduled restarts (host, containers, apps, VMs)' },
   servers: { title: 'Servers', sub: 'Multi-server: master mode and registered workers' },
   terminal: { title: 'Terminal', sub: 'Interactive server shell' },
+  settings: { title: 'Settings', sub: 'Panel port, Traefik HTTPS certificates — set once' },
 };
 
 function navigate(page) {
@@ -268,6 +269,7 @@ function navigate(page) {
   if (page === 'services') loadServices();
   if (page === 'firewall') loadFirewall();
   if (page === 'terminal') loadTerminal();
+  if (page === 'settings') loadSettingsPage();
 }
 
 function showModal(title, bodyHtml, footerHtml, wide=false) {
@@ -1673,8 +1675,18 @@ async function submitCreateVM() {
   }
 }
 
-// ---------- Proxy (Caddy) ----------
+// ---------- Proxy (Traefik) ----------
 let _proxyHosts = [];
+
+function traefikStatusText(status) {
+  const t = (status && status.traefik) || {};
+  const tText = t.mode === 'docker' ? `running (container ${esc(t.container || 'traefik-proxy')})`
+    : t.mode === 'installed' ? `app installed but not running — start the <code>${esc((t.app_dir || '').split('/').pop() || 'traefik')}</code> app on the Apps page`
+    : 'not installed — create it on the Apps page (Traefik Proxy template), then start it';
+  return `<strong>Traefik:</strong> ${tText}` +
+    (status.settings && status.settings.cloudflare_token_set ? ' · Cloudflare DNS-01 token saved' : ' · no Cloudflare token yet (HTTP challenge fallback — see Settings ⚙)') +
+    (status.settings && status.settings.acme_email_set ? '' : ' · no ACME email yet (see Settings ⚙)');
+}
 
 async function loadProxy() {
   let status = null;
@@ -1684,38 +1696,11 @@ async function loadProxy() {
     $('proxy-status').innerHTML = '<strong>Could not load proxy status:</strong> ' + esc(e.message);
   }
   if (status) {
-    const b = status.backend || {};
-    const modeText = b.mode === 'docker' ? `Docker app (${esc(b.container || 'caddy-proxy')})`
-      : b.mode === 'native' ? `Native systemd service (${esc(b.service_state || 'unknown')})`
-      : 'not running';
-    const selected = status.selected_backend || (status.settings && status.settings.backend) || 'caddy';
-    if ($('proxy-backend')) $('proxy-backend').value = selected;
-    if ($('proxy-email-hint') && status.settings)
-      $('proxy-email-hint').textContent = status.settings.acme_email_set
-        ? `Saved email (${status.settings.acme_email_hint}). Leave blank to keep it, type a new address to change it.`
-        : 'No email saved yet. Enter the address Traefik should register with Let\'s Encrypt.';
-    if ($('proxy-wildcard') && document.activeElement !== $('proxy-wildcard'))
-      $('proxy-wildcard').value = (status.settings && status.settings.wildcard_domain) || '';
-    if ($('proxy-cf-token-hint') && status.settings)
-      $('proxy-cf-token-hint').textContent = status.settings.cloudflare_token_set
-        ? `Saved token (…${status.settings.cloudflare_token_hint.replace('…', '')}). Leave blank to keep it. Scoped token: Zone → DNS → Edit only.`
-        : 'Scoped token: Zone → DNS → Edit for your zone only. Stored server-side in data/proxy_settings.json (600), never shown again.';
-    let html;
-    if (selected === 'traefik') {
-      const t = status.traefik || {};
-      const tText = t.mode === 'docker' ? `running (container ${esc(t.container || 'traefik-proxy')})`
-        : t.mode === 'installed' ? `app installed but not running — start the <code>traefik-proxy</code> app, and STOP <code>caddy-proxy</code> first (both want 80/443)`
-        : 'not installed — create the <code>traefik-proxy</code> app (Apps page → Traefik Proxy template), stop <code>caddy-proxy</code>, then start it';
-      html = `<strong>Traefik selected:</strong> ${tText}` +
-        (status.settings && status.settings.cloudflare_token_set ? ' · Cloudflare DNS-01 token saved' : ' · no Cloudflare token yet (HTTP challenge fallback)') +
-        ` · config files are generated under <code>data/apps/traefik-proxy/</code>; the Caddy backend below stays available — switch back any time.`;
-    } else {
-      html = `<strong>Caddy:</strong> ${status.admin_reachable ? 'running' : 'not reachable'} via admin API (${esc(status.admin_api)}) · backend: ${modeText}` +
-        (status.admin_reachable ? '' : ' · Start the <code>caddy-proxy</code> app (Apps page) or the native <code>caddy</code> service, then Refresh.');
-    }
-    $('proxy-status').className = 'notice ' + (selected === 'traefik' || status.admin_reachable ? 'notice-info' : 'notice-warn');
+    const t = status.traefik || {};
+    $('proxy-status').className = 'notice ' + (t.mode === 'docker' ? 'notice-info' : 'notice-warn');
     $('proxy-status').style.marginBottom = '14px';
-    $('proxy-status').innerHTML = html;
+    $('proxy-status').innerHTML = traefikStatusText(status) +
+      ' · HTTPS/port settings: <a href="#" onclick="navigate(\'settings\'); return false;">Settings page</a>';
   }
   try {
     const data = await api('/api/proxy/hosts');
@@ -1725,35 +1710,79 @@ async function loadProxy() {
   renderProxyHosts(_proxyHosts);
 }
 
-function toggleProxySettings() {
-  const panel = $('proxy-settings-panel');
-  if (!panel) return;
-  const opening = panel.style.display === 'none';
-  panel.style.display = opening ? '' : 'none';
-  if (opening) loadProxy();
+// ---------- Settings (one-time / set-and-forget) ----------
+async function loadSettingsPage() {
+  // Panel port
+  try {
+    const d = await api('/api/settings');
+    const s = d.settings || {};
+    const inp = $('settings-panel-port');
+    if (inp && document.activeElement !== inp) inp.value = s.port || '';
+    $('panel-port-status').innerHTML =
+      `<strong>Current panel port:</strong> ${esc(s.port)} on ${esc(s.host || '0.0.0.0')}` +
+      (s.dropin_active ? ` · customised via drop-in <code>${esc(s.dropin_path)}</code>` : ' · default from the systemd unit (no drop-in)') +
+      (s.saved_port && s.saved_port !== s.port ? ` · saved desired port ${esc(s.saved_port)} (applies on next restart)` : '');
+  } catch (e) {
+    $('panel-port-status').textContent = 'Could not load panel settings: ' + e.message;
+  }
+  // Traefik / HTTPS
+  try {
+    const status = await api('/api/proxy/status');
+    const st = status.settings || {};
+    $('settings-traefik-status').innerHTML = traefikStatusText(status);
+    $('settings-traefik-status').className = 'notice ' + ((status.traefik || {}).mode === 'docker' ? 'notice-info' : 'notice-warn');
+    $('settings-traefik-status').style.marginBottom = '14px';
+    const w = $('settings-wildcard');
+    if (w && document.activeElement !== w) w.value = st.wildcard_domain || '';
+    $('settings-email-hint').textContent = st.acme_email_set
+      ? `Saved email (${st.acme_email_hint}). Leave blank to keep it, type a new address to change it.`
+      : 'No email saved yet. Enter the address Traefik should register with Let\'s Encrypt.';
+    $('settings-cf-token-hint').textContent = st.cloudflare_token_set
+      ? `Saved token (${st.cloudflare_token_hint}). Leave blank to keep it. Scoped token: Zone → DNS → Edit only.`
+      : 'Scoped token: Zone → DNS → Edit for your zone only. Stored in data/proxy_settings.json (600), never shown again.';
+  } catch (e) {
+    $('settings-traefik-status').textContent = 'Could not load proxy status: ' + e.message;
+  }
 }
 
-async function saveProxySettings(clearToken) {
+async function savePanelPort() {
+  const port = parseInt($('settings-panel-port').value, 10);
+  if (!port || port < 1024 || port > 65535) { toast('Enter a port between 1024 and 65535', 'error'); return; }
+  if (!confirm(`Change the panel port to ${port} and restart the panel now?\n\nYou will be disconnected; reconnect at http://<server-ip>:${port} in a few seconds.`)) return;
+  try {
+    const res = await api('/api/settings/port', { method: 'POST', body: JSON.stringify({ port }) });
+    toast(res.note || ('Panel port set to ' + port + ' — restarting…'), 'success');
+    if ((res.warnings || []).length) toast(res.warnings.join(' '), 'error');
+    if (res.restart_scheduled) {
+      setTimeout(() => {
+        const host = location.hostname || '<server-ip>';
+        location.href = `http://${host}:${port}/`;
+      }, 2500);
+    }
+  } catch (e) { toast('Failed: ' + e.message, 'error'); }
+}
+
+async function saveTraefikSettings(clearToken) {
   const body = {
-    backend: $('proxy-backend').value,
-    wildcard_domain: $('proxy-wildcard').value.trim(),
+    backend: 'traefik',
+    wildcard_domain: $('settings-wildcard').value.trim(),
   };
   // Like the Cloudflare token: blank email = keep the saved one, only send
   // it when the user actually typed a (new) address.
-  const email = $('proxy-acme-email').value.trim();
+  const email = $('settings-acme-email').value.trim();
   if (email) body.acme_email = email;
   if (clearToken) body.clear_cloudflare_token = true;
   else {
-    const tok = $('proxy-cf-token').value.trim();
+    const tok = $('settings-cf-token').value.trim();
     if (tok) body.cloudflare_token = tok;
   }
   try {
     const res = await api('/api/proxy/settings', { method: 'POST', body: JSON.stringify(body) });
-    $('proxy-cf-token').value = '';
-    $('proxy-acme-email').value = '';
-    toast('Proxy settings saved (' + body.backend + ')' + (res.applied ? ' — config applied' : ''), 'success');
+    $('settings-cf-token').value = '';
+    $('settings-acme-email').value = '';
+    toast('HTTPS settings saved' + (res.applied ? ' — Traefik config applied (restart the Traefik app if email/token/wildcard changed)' : ''), 'success');
     if ((res.warnings || []).length) toast(res.warnings.join(' '), 'error');
-    loadProxy();
+    loadSettingsPage();
   } catch (e) { toast('Failed: ' + e.message, 'error'); }
 }
 
@@ -1763,7 +1792,7 @@ function renderProxyHosts(hosts) {
     tbody.innerHTML = '<tr><td colspan="5" class="table-empty">No proxy hosts yet. Click “+ New proxy host”, e.g. home.example.com → 192.168.2.55:8123 for Home Assistant.</td></tr>';
     return;
   }
-  const tlsLabel = { auto: 'Automatic HTTPS', internal: 'Internal HTTPS', off: 'Plain HTTP' };
+  const tlsLabel = { auto: 'Automatic HTTPS', internal: 'Automatic HTTPS (legacy internal)', off: 'Plain HTTP' };
   tbody.innerHTML = hosts.map(h => `
       <tr>
         <td><div style="font-weight:500">${esc((h.domains || []).join(', '))}</div><div class="mono muted" style="font-size:11px">${esc(h.name || '')}</div></td>
@@ -1792,7 +1821,6 @@ function openProxyHostModal(id) {
       <label class="field"><span>TLS mode</span>
         <select id="proxy-tls">
           <option value="auto" ${(h.tls_mode || 'auto') === 'auto' ? 'selected' : ''}>Automatic HTTPS (Let's Encrypt)</option>
-          <option value="internal" ${h.tls_mode === 'internal' ? 'selected' : ''}>Internal HTTPS (LAN / IP, Caddy CA)</option>
           <option value="off" ${h.tls_mode === 'off' ? 'selected' : ''}>Plain HTTP</option>
         </select></label>
       <label class="field"><span>Enabled</span>

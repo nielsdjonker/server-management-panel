@@ -127,53 +127,116 @@ button per container:
   the viewing device). VM must be running with VNC graphics.
 - Networks/storage-pool overview; OS-variant picker (osinfo-db)
 
-### Proxy (Caddy reverse proxy, or Traefik)
+### Settings page (one-time setup)
 
-> **Traefik alternative (v0.1.7+):** on the Proxy page you can switch the backend to
-> **Traefik** (`data/apps/traefik-proxy/`, template “Traefik Proxy” in Apps). The same
-> proxy hosts are generated into Traefik’s file-provider config
-> (`traefik.yml` + `dynamic/dynamic.yml`, hot-reloaded by file watch). Set your ACME
-> email, an optional Cloudflare API token (Zone:DNS:Edit for your zone only; stored in
-> `data/proxy_settings.json`, mode 600, never shown again) and an optional wildcard
-> domain to get Let's Encrypt DNS-01 certificates incl. `*.yourdomain.com` — no port 80
-> reachability needed. Traefik also watches Docker labels (`traefik.enable=true`, …)
-> for auto-discovery. Trade-offs vs Caddy: Traefik has **no internal CA**, so `internal`
-> hosts fall back to Let's Encrypt auto HTTPS (keep Caddy for LAN/IP names), and it
-> needs the Docker socket mounted. **Only one proxy may own 80/443** — stop
-> `caddy-proxy` before starting `traefik-proxy` and vice versa. Switching the backend
-> back to Caddy on the Proxy page is the rollback; your `proxy_hosts.json` is shared.
+Everything you set once and then forget lives on the **Settings** page:
+
+- **Panel port** — change the port the panel itself listens on (see
+  *Changing the panel port* below).
+- **Traefik / HTTPS certificates** — ACME (Let's Encrypt) email, optional
+  Cloudflare API token, optional wildcard domain. Email and token use
+  "remember-if-unchanged": the fields are shown blank (the saved value is
+  only hinted, e.g. `n***@pm.me` / `…73df`); leave them blank to keep the
+  saved value, type a new one to replace it.
+
+Day-to-day operations stay on their own pages (Proxy *hosts* on the Proxy
+page, containers on Apps/Docker, …).
+
+#### Changing the panel port
+
+Settings → *Panel port* → enter a free port (1024–65535; 80/443 and other
+proxy/system ports are rejected, as are ports already in use) → **Apply &
+restart panel**. The panel writes a systemd drop-in
+(`/etc/systemd/system/server-panel.service.d/port.conf`) overriding the
+unit's `Environment=PANEL_PORT` and `ExecStart --port`, opens the new
+port in UFW (`allow <port>/tcp`), reloads systemd, and restarts itself —
+reconnect at `http://<server-ip>:<newport>` a few seconds later. The
+chosen port is also remembered in `data/panel_settings.json`, and
+`install.sh` re-uses it when run without an explicit `--port`.
+
+Roll back any time by setting the old port again on the Settings page, or
+by hand: delete the drop-in file above, then
+`sudo systemctl daemon-reload && sudo systemctl restart server-panel`
+(the unit then falls back to the port from install time). The old UFW
+rule is intentionally left in place.
+
+### Proxy (Traefik reverse proxy)
+
+The panel's reverse proxy is **Traefik**, running as the *Traefik Proxy*
+Docker app (Apps page template; host networking, so it binds host ports
+80/443 exactly like a native service and can reach LAN targets such as
+VMs). Only one proxy can own 80/443 — stop anything else on those ports
+(e.g. an old Nginx Proxy Manager) before starting Traefik.
+
+**One-time setup (Settings page):**
+
+1. Create the app: Apps → *Traefik Proxy* template (any app name works;
+   the panel finds it by its compose file), then Start it.
+2. On **Settings (⚙)**: enter the **ACME email** — an address you read.
+   Traefik auto-creates the Let's Encrypt account with it (the account
+   key lives in the app's `letsencrypt/acme.json`, mode 600); no separate
+   Let's Encrypt signup exists or is needed. Expiry/recovery notices go
+   to this address.
+3. Optionally add a **Cloudflare API token** (Zone → DNS → Edit for your
+   zone only; stored in `data/proxy_settings.json`, mode 600, never shown
+   again) and/or a **wildcard domain** (`voidserver.nl` → one
+   `*.voidserver.nl` certificate for every subdomain).
+4. Restart the Traefik app once after changing email/token/wildcard
+   (the *static* config only loads at startup). Host changes on the Proxy
+   page apply live afterwards, no restart needed.
+
+**How certificates work:** with email + Cloudflare token set, Traefik
+uses the **DNS-01 challenge**: it creates the `_acme-challenge` TXT
+record via the Cloudflare API, Let's Encrypt validates it, and the cert
+(incl. wildcards) is issued and renewed automatically (~60–90 day
+lifetime, renewal ~30 days before expiry). This works even when the name
+only resolves on your LAN (private A record) and nothing needs to be
+reachable from the internet. Without token+email, Traefik falls back to
+the HTTP challenge, which requires the domain to be publicly reachable
+on port 80 with a valid public A/AAAA record.
+
+**How proxying works (Proxy page):**
+
+- Map domains/IPs → backends (`host:port`): a VM's LAN IP (e.g. Home
+  Assistant), `127.0.0.1:<published port>` for containers/host services,
+  or the panel itself. CRUD with enable/disable; duplicates rejected.
+- Every save regenerates Traefik's **dynamic config**
+  (`dynamic/dynamic.yml` in the app folder: one router/service per host,
+  `Host(...)` rules, `websecure`+TLS or plain `web`). Traefik's file
+  provider watches the folder and reloads live — no restart, no proxy
+  downtime. (Static config — entrypoints, certificate resolvers,
+  providers — is `traefik.yml`, generated from the Settings page values.)
+- **TLS modes per host:** *Automatic HTTPS* (Let's Encrypt via the
+  resolver above) or *Plain HTTP*. The former Caddy-only "internal CA"
+  mode is gone; legacy hosts saved with it fall back to Automatic HTTPS
+  with a warning in the panel response.
+- **Docker-label discovery:** Traefik also watches Docker
+  (`providers.docker`, `exposedByDefault=false`). Containers labelled
+  `traefik.enable=true` plus `Host(...)`/entrypoint/port labels are
+  routed automatically — no Proxy-page entry needed.
+- **Strip X-Forwarded-For** per host (middleware that empties the
+  header) for backends that reject forwarded headers before onboarding
+  (e.g. the HAOS landing page); for a finished HA Core prefer adding the
+  proxy to HA's `trusted_proxies` instead.
+- The panel manages hosts/config only — DNS records themselves are yours
+  (router, registrar/Cloudflare, or split-DNS for LAN names).
 
 ### Rolling back an update
 
-Code: `git -C server-panel tag -l` (e.g. `pre-traefik-v0.1.6-backup`, `v0.1.6`), then
-`git checkout <tag> -- .` is **not** used — instead reset the checkout:
-`cd server-panel && git fetch --tags && git checkout <tag>` (or `git pull` to go
-forward again), then `sudo ./install.sh --skip-apt` to restart the service.
-Data (`data/`, incl. `proxy_hosts.json`, `admin.json`, app folders) is never touched
-by git — for a full data rollback keep tarball backups of `server-panel/` **and** the
-Caddy certs under `data/apps/caddy-proxy/{data,config}` (root-owned; use
-`docker cp caddy-proxy-app-1:/data …` if plain `tar` gets permission-denied), then
-extract over the folder and `sudo ./install.sh --skip-apt`.
+Code: `git -C server-panel tag -l` (e.g. `pre-settings-v0.1.10-backup`,
+`pre-traefik-v0.1.6-backup`, `v0.1.6`), then reset the checkout:
+`cd server-panel && git fetch --tags && git checkout <tag>` (or `git pull`
+to go forward again), then `sudo ./install.sh --skip-apt` to restart the
+service. If you roll back past the Traefik change, the old Caddy proxy
+app/configs are restored from your tarball backups (see below) — extract
+them over `data/apps/` and start the `caddy-proxy` app again.
 
-### Proxy (Caddy reverse proxy)
-- **Proxy page:** map domains/IPs → backends (`host:port`) on ports 80/443 —
-  a VM's LAN IP (e.g. Home Assistant), `127.0.0.1:<published port>` for
-  containers/host services, or the panel itself (`127.0.0.1:8443`). CRUD with
-  enable/disable; duplicates are rejected. Every change regenerates the
-  Caddyfile, validates it with Caddy, and applies it live via Caddy's
-  loopback-only admin API (`127.0.0.1:2019`) — no restart.
-- **TLS modes:** Automatic HTTPS (Let's Encrypt; domain DNS must point at
-  this host), Internal HTTPS (Caddy's local CA for LAN names/bare IPs —
-  devices must trust that CA), or Plain HTTP.
-- **Provisioning:** `install.sh` installs the native `caddy` systemd service
-  when the distro has the package. The panel also supports Caddy running as
-  the bundled `caddy-proxy` Docker app (host networking — binds host 80/443
-  exactly like the native service), which is how the reference host runs it
-  (it replaced a previous Nginx Proxy Manager app, whose data dir is kept
-  untouched so it can be restarted to roll back — just stop one before
-  starting the other, they share 80/443).
-- The panel manages hosts/config only — DNS records themselves are yours
-  (router, registrar, or split-DNS for LAN names).
+Data (`data/`, incl. `proxy_hosts.json`, `proxy_settings.json`,
+`panel_settings.json`, `admin.json`, app folders) is never touched by
+git — for a full data rollback keep tarball backups of `server-panel/`
+in `~/backups/` (root-owned container cert dirs: use
+`docker cp <container>:/data …` if plain `tar` gets permission-denied),
+then extract over the folder and `sudo ./install.sh --skip-apt`.
 
 ### Files
 Browse/upload/download/edit/rename/delete within configured roots
@@ -223,18 +286,19 @@ sudo ufw status
 - **Change the default password immediately.** Treat panel access as root
   access: anyone logged in can edit files, run a terminal, and control
   VMs/containers.
-- Keep the panel on your LAN or behind a VPN. Don't expose `8443` directly
-  to the internet; put it behind your existing reverse proxy (e.g. Nginx
-  Proxy Manager on another host) with HTTPS if you need remote access.
-  (SMPV2 has a built-in Caddy reverse proxy — see Proxy above. Use it, or
-  your external NPM, but not both on 80/443 at once.)
+- Keep the panel on your LAN or behind a VPN. Don't expose the panel
+  port directly to the internet; put it behind this panel's own Traefik
+  proxy (Proxy + Settings pages) with HTTPS if you need remote access.
+  Only one proxy may own 80/443 at a time.
 - Sudo is restricted to the exact commands the panel runs
   (`/etc/sudoers.d/server-panel`, validated with `visudo`). Keep it narrow.
 - Bridged/macvtap VMs sit directly on your LAN and bypass UFW — only bridge
   VMs you trust. Note the host itself may not reach its own macvtap guests
   (known same-NIC limitation); other LAN devices can, normally.
-- Back up `data/` regularly — it holds your login, apps, and uploads.
-  VM/app data backups are not built in yet.
+- Back up `data/` regularly — it holds your login, apps, uploads and
+  proxy settings/tokens. VM/app data backups are not built in yet
+  (Traefik certs in the traefik app's `letsencrypt/acme.json` are
+  re-issued automatically, but back them up to avoid rate limits).
 
 ## Troubleshooting
 
@@ -257,6 +321,18 @@ sudo ufw status
 - **VM console won't connect:** VM must be running with VNC graphics; status
   line in the console header shows library/connection state. Hard-refresh
   (Ctrl+F5) after panel updates.
+- **Proxy returns 404:** the host is not in Traefik's dynamic config —
+  check the domain matches exactly, the host is enabled, and the
+  `traefik` app is running (Proxy page status line). Certificate problems
+  show in the app's logs (Apps → traefik → Logs): common causes are a
+  missing ACME email/token (Settings page) or `acme.json` not being
+  mode 600.
+- **Panel unreachable after changing its port:** reconnect at
+  `http://<server-ip>:<newport>`; if the new port is wrong/unreachable,
+  roll back by deleting
+  `/etc/systemd/system/server-panel.service.d/port.conf` and running
+  `sudo systemctl daemon-reload && sudo systemctl restart server-panel`
+  from a shell on the server.
 - **Files folder missing:** it's outside the configured roots — bind-mount
   sources of running containers are auto-included.
 - **Stats/pages stale after an update:** hard-refresh once (assets are
