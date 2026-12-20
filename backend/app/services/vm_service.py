@@ -1225,9 +1225,22 @@ def edit_vm(name: str, spec: Dict[str, Any]) -> Dict[str, Any]:
         target_gb = int(disk_gb)
         cur_bytes = main_disk.get("size_bytes") or 0
         if target_gb * 1024**3 > cur_bytes:
-            _try(["blockresize", name, main_disk["target"], f"{target_gb}G"],
-                 f"Disk {main_disk['target']} grown to {target_gb} GB (grow the partition/filesystem inside the guest to use it)",
-                 "disk resize")
+            if running:
+                r = _try(["blockresize", name, main_disk["target"], f"{target_gb}G"],
+                     f"Disk {main_disk['target']} grown to {target_gb} GB (grow the partition/filesystem inside the guest to use it)",
+                     "disk resize")
+                if r.returncode != 0:
+                    warnings.append("Tip: shut the VM down and retry the resize — offline it is done with qemu-img, which always works.")
+            else:
+                # Offline VM: virsh blockresize requires a running domain
+                # ("domain is not running"), so resize the image directly.
+                # Guests like HAOS expand their data partition on next boot.
+                src = main_disk.get("source") or ""
+                try:
+                    _resize_staged_disk(src, target_gb)
+                    results.append(f"Disk {main_disk['target']} grown offline to {target_gb} GB (if the guest filesystem doesn't auto-expand, grow its partition inside the guest)")
+                except Exception as e:
+                    warnings.append(f"disk resize (offline): {str(e)[:300]}")
 
     # --- Network (first interface) ---
     if spec.get("network") is not None:
