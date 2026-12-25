@@ -82,7 +82,7 @@ Usage: sudo $0 [--user USER] [--port PORT] [--panel-dir DIR] [--skip-apt] [--upd
   --user USER   OS user the panel runs as (default: the sudo user)
   --port PORT   Panel TCP port (default: 8443, or the port saved on the
                 Settings page; can also be changed later in the panel)
-  --skip-apt    Skip apt-get update/install (only refresh venv, sudoers + service)
+  --skip-apt    Skip apt-get update/install (only refresh venv, sudoers + service; used by in-panel updates)
   --update      Pull the latest panel code first (git checkouts only, fast-forward),
                 then install/refresh deps + service and restart. Your data/ folder
                 (admin login, apps, uploads) is never touched by an update.
