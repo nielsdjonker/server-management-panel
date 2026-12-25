@@ -373,28 +373,6 @@ CMD ["npm", "start"]
         return compose, files
 
     # ---------------- Game servers ----------------
-    if template == "minecraft":
-        # itzg image is widely used and easy
-        mem = spec.get("memory") or "2G"
-        files["README.txt"] = "Minecraft server (itzg/minecraft-server).\nData is stored in ./data.\nEdit environment in docker-compose.yml to change version/type.\n"
-        compose = f"""services:
-  minecraft:
-    image: itzg/minecraft-server:latest
-    container_name: game-{name}
-    ports:
-      - "{port}:25565"
-    environment:
-      EULA: "TRUE"
-      TYPE: "PAPER"
-      MEMORY: "{mem}"
-      MOTD: "{name} - managed by Server Panel"
-    volumes:
-      - ./data:/data
-    restart: unless-stopped
-    tty: true
-    stdin_open: true
-"""
-        return compose, files
 
     if template == "valheim":
         files["README.txt"] = "Valheim server (lloesche/valheim-server).\nData stored in ./data and ./config.\nIMPORTANT: set SERVER_PASS (min 5 chars) and update SERVER_NAME/WORLD_NAME in docker-compose.yml.\n"
@@ -620,24 +598,6 @@ CMD ["npm", "start"]
 """
         return compose, files
 
-    if template == "minecraft-bedrock":
-        mem = spec.get("memory") or "1G"
-        files["README.txt"] = "Minecraft Bedrock dedicated server (itzg/minecraft-bedrock-server).\nData is stored in ./data. Bedrock clients connect on UDP port " + str(port) + ".\n"
-        compose = f"""services:
-  bedrock:
-    image: itzg/minecraft-bedrock-server:latest
-    container_name: game-{name}
-    ports:
-      - "{port}:19132/udp"
-    environment:
-      EULA: "TRUE"
-      VERSION: "LATEST"
-      SERVER_NAME: "{name}"
-    volumes:
-      - ./data:/data
-    restart: unless-stopped
-"""
-        return compose, files
 
     if template == "nextcloud":
         db_pass = spec.get("db_pass") or secrets.token_urlsafe(12)
@@ -1240,7 +1200,6 @@ def list_templates():
         {"id": "python-flask", "kind": "website", "name": "Python (Flask)", "description": "Python web app with Flask + Gunicorn. Edit app.py and restart."},
         {"id": "node-express", "kind": "website", "name": "Node.js (Express)", "description": "Node.js web app with Express. Edit server.js and restart."},
         {"id": "samba-fileserver", "kind": "docker", "name": "File Server (Samba/SMB)", "description": "Network file share (SMB) for your home network. Stores files in ./data."},
-        {"id": "minecraft", "kind": "game", "name": "Minecraft (Paper)", "description": "Minecraft server using itzg/minecraft-server. Easy version/type config."},
         {"id": "valheim", "kind": "game", "name": "Valheim", "description": "Valheim dedicated server. Configure name/password in compose."},
         {"id": "factorio", "kind": "game", "name": "Factorio", "description": "Factorio dedicated server (stable)."},
         {"id": "cs2", "kind": "game", "name": "Counter-Strike 2", "description": "CS2 dedicated server (SteamCMD-based). Large download; GSLT optional."},
@@ -1251,7 +1210,6 @@ def list_templates():
         {"id": "vaultwarden", "kind": "website", "name": "Vaultwarden (passwords)", "description": "Lightweight Bitwarden-compatible password manager server."},
         {"id": "filebrowser", "kind": "website", "name": "File Browser (web files)", "description": "Web file manager over ./files. Change the default admin password after first login."},
         {"id": "gitea", "kind": "website", "name": "Gitea (git hosting)", "description": "Gitea git server with SSH published on port+22."},
-        {"id": "minecraft-bedrock", "kind": "game", "name": "Minecraft Bedrock", "description": "Bedrock dedicated server (console/mobile clients, UDP)."},
         {"id": "traefik-proxy", "kind": "docker", "name": "Traefik Proxy", "description": "Traefik reverse proxy on 80/443 with Cloudflare DNS-01/wildcard HTTPS + Docker label discovery. Managed from the Settings page (HTTPS/cert settings) and Proxy page (hosts)."},
         {"id": "nextcloud", "kind": "website", "name": "Nextcloud (files, + MariaDB)", "description": "Self-hosted cloud files/calendar/contacts with MariaDB; a DB password is generated into the compose file."},
         {"id": "mealie", "kind": "website", "name": "Mealie (recipes)", "description": "Recipe manager and meal planner. Default first login: change.me@example.com / changeme (change it!)."},

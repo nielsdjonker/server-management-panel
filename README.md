@@ -66,10 +66,19 @@ see *Rolling back an update* under Proxy.
 ### Install from GitHub (recommended for new servers)
 
 ```bash
-git clone https://github.com/nielsdjonker/server-management-panel.git ~/server-panel
-cd ~/server-panel
+git clone https://github.com/nielsdjonker/server-management-panel.git ~/.server-panel
+cd ~/.server-panel
 sudo ./install.sh
 ```
+
+The panel installs into the **hidden folder `~/.server-panel`** so its
+files aren't sitting next to everyday data (cloning to a visible folder
+and running the installer moves it there for you and leaves only a
+`README.md` stub behind). On a **fresh** install the installer asks
+(multiple choice, or `--with-proxy` / `--without-proxy`) whether to also
+install the Traefik proxy-manager app; base installs ship **without**
+it. Updates skip that question, and Traefik can be enabled at any time
+later from the panel's Settings page.
 
 Releases are tagged on GitHub (`v1.0`, …) — see *Versions & releases* below.
 
@@ -113,7 +122,7 @@ One-click templates — each app gets its own folder under
 - **Websites:** Static HTML (Nginx), Python (Flask), Node.js (Express),
   WordPress (+MariaDB), Nextcloud (+MariaDB), Jellyfin, Vaultwarden,
   Uptime Kuma, File Browser, Gitea, Mealie (recipes), Syncthing
-- **Game servers:** Minecraft (Paper), Minecraft Bedrock, Valheim,
+- **Game servers:** Valheim,
   Factorio, Counter-Strike 2, Satisfactory, Rust, Terraria,
   Crafty Controller (Minecraft server manager panel)
   generic SteamCMD

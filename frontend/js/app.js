@@ -1680,7 +1680,8 @@ function traefikStatusText(status) {
   const t = (status && status.traefik) || {};
   const tText = t.mode === 'docker' ? `running (container ${esc(t.container || 'traefik-proxy')})`
     : t.mode === 'installed' ? `app installed but not running — start the <code>${esc((t.app_dir || '').split('/').pop() || 'traefik')}</code> app on the Apps page`
-    : 'not installed — create it on the Apps page (Traefik Proxy template), then start it';
+    : 'not installed — base installs ship without the proxy manager; enable it here or on the Apps page (Traefik Proxy template)' +
+      ` <button class="btn btn-small btn-primary" onclick="createTraefikApp()">Create &amp; start Traefik</button>`;
   return `<strong>Traefik:</strong> ${tText}` +
     (status.settings && status.settings.cloudflare_token_set ? ' · Cloudflare DNS-01 token saved' : ' · no Cloudflare token yet (HTTP challenge fallback)') +
     (status.settings && status.settings.acme_email_set ? '' : ' · no ACME email yet');
@@ -1897,6 +1898,16 @@ async function savePanelPort() {
       }, 2500);
     }
   } catch (e) { toast('Failed: ' + e.message, 'error'); }
+}
+
+async function createTraefikApp() {
+  if (!confirm('Create and start the Traefik proxy app now?\n\nIt binds ports 80/443 — stop any other proxy on those ports first. Certificates/email/token are configured in this Settings panel; hosts on the Proxy page.')) return;
+  try {
+    await api('/api/apps', { method: 'POST', body: JSON.stringify({ name: 'traefik-proxy', kind: 'docker', template: 'traefik-proxy' }) });
+    await api('/api/apps/traefik-proxy/action', { method: 'POST', body: JSON.stringify({ action: 'up' }) });
+    toast('Traefik proxy created and started', 'success');
+    loadSettingsPage();
+  } catch (e) { toast('Failed to create Traefik: ' + e.message, 'error'); }
 }
 
 async function saveTraefikSettings(clearToken) {

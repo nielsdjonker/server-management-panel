@@ -82,6 +82,8 @@ Usage: sudo $0 [--user USER] [--port PORT] [--panel-dir DIR] [--skip-apt] [--upd
   --user USER   OS user the panel runs as (default: the sudo user)
   --port PORT   Panel TCP port (default: 8443, or the port saved on the
                 Settings page; can also be changed later in the panel)
+  --with-proxy  Install the Traefik proxy manager app during a FRESH install
+  --without-proxy  Skip the proxy manager (base install; enable anytime in Settings)
   --skip-apt    Skip apt-get update/install (only refresh venv, sudoers + service; used by in-panel updates)
   --update      Pull the latest panel code first (git checkouts only, fast-forward),
                 then install/refresh deps + service and restart. Your data/ folder
@@ -94,6 +96,8 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --port) PANEL_PORT="${2:?--port needs a value}"; PORT_EXPLICIT=1; shift 2 ;;
     --user) PANEL_USER="${2:?--user needs a value}"; shift 2 ;;
+    --with-proxy) PROXY_CHOICE=install; shift ;;
+    --without-proxy) PROXY_CHOICE=skip; shift ;;
     --skip-apt) SKIP_APT=1; shift ;;
     --update) UPDATE_CODE=1; shift ;;
     --panel-dir) PANEL_DIR_ARG="${2:?--panel-dir needs a value}"; shift 2 ;;
@@ -181,6 +185,57 @@ run_root() {
 if [ "${EUID:-$(id -u)}" -ne 0 ]; then
   log "Requesting sudo rights (you may be asked for your password)..."
   sudo -v || die "sudo failed - re-run with sudo: sudo $0"
+fi
+
+# --- 0a. Fresh vs existing install + hidden install dir ------------------------
+# Existing installs (data/admin.json or a server-panel unit from a previous
+# run) are updates: they skip the proxy-manager choice later and keep any
+# Traefik app already created.
+FRESH_INSTALL=1
+if [ -f "$PANEL_DIR/data/admin.json" ] || [ -f "/etc/systemd/system/$SERVICE_NAME.service" ]; then
+  FRESH_INSTALL=0
+fi
+
+# The panel lives in a hidden folder (~/.server-panel) so its files aren't
+# casually visible/deletable next to everyday data. A visible folder is
+# moved there on install/update; only a README.md stub is left behind.
+PANEL_USER_HOME="$(getent passwd "$PANEL_USER" 2>/dev/null | cut -d: -f6)"
+HIDDEN_PANEL_DIR="${PANEL_USER_HOME:-/home/$PANEL_USER}/.server-panel"
+if [ -n "${PANEL_USER_HOME:-}" ] && [ "$PANEL_DIR" != "$HIDDEN_PANEL_DIR" ]; then
+  case "$PANEL_DIR" in
+    "$HIDDEN_PANEL_DIR"|"$HIDDEN_PANEL_DIR"/*)
+      : ;;  # already inside the hidden dir
+    *)
+      if [ -e "$HIDDEN_PANEL_DIR" ] && [ -n "$(ls -A "$HIDDEN_PANEL_DIR" 2>/dev/null)" ]; then
+        die "Hidden panel dir $HIDDEN_PANEL_DIR already exists and is not empty - move it away or install from there directly."
+      fi
+      log "Moving panel install to hidden folder $HIDDEN_PANEL_DIR (only a README.md will be left in $PANEL_DIR)..."
+      OLD_PANEL_DIR="$PANEL_DIR"
+      run_root systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || true
+      run_root mkdir -p "$(dirname "$HIDDEN_PANEL_DIR")"
+      run_root mv "$OLD_PANEL_DIR" "$HIDDEN_PANEL_DIR"
+      PANEL_DIR="$HIDDEN_PANEL_DIR"
+      SCRIPT_DIR="$PANEL_DIR"
+      # Visible stub: just a README pointing at the hidden install.
+      run_root mkdir -p "$OLD_PANEL_DIR"
+      cat > "$OLD_PANEL_DIR/README.md" <<EOF
+# Server Management Panel — moved
+
+The panel itself now lives in the hidden folder:
+
+  $HIDDEN_PANEL_DIR
+
+This visible folder intentionally contains only this README so the
+panel files can't be deleted by accident. Manage the panel at
+http://<server-ip>:$PANEL_PORT (or the port set in Settings).
+
+Updates:  cd $HIDDEN_PANEL_DIR && sudo ./install.sh --update
+Service:  sudo systemctl status server-panel
+EOF
+      run_root chown "$PANEL_USER" "$OLD_PANEL_DIR/README.md" "$OLD_PANEL_DIR" 2>/dev/null || true
+      log "Panel moved to $PANEL_DIR"
+      ;;
+  esac
 fi
 
 export DEBIAN_FRONTEND=noninteractive
@@ -351,6 +406,48 @@ from backend.app.services import firewall_service
 res = firewall_service.sync_all_container_ports()
 print("UFW active:", res.get("ufw_active"), "| container port rules ensured:", len(res.get("opened") or []))
 PYEOF
+fi
+
+# --- 6b. Optional Traefik proxy manager (fresh installs only) ------------------
+# Base installs ship WITHOUT the proxy manager. On a fresh install the
+# user chooses (interactive prompt, or --with-proxy / --without-proxy);
+# updates always skip this and never remove an existing Traefik app.
+# It can be enabled at any time later from the panel Settings page.
+if [ -z "${PROXY_CHOICE:-}" ]; then
+  if [ "$FRESH_INSTALL" -eq 1 ]; then
+    if [ -t 0 ]; then
+      echo ""
+      echo "Proxy manager (Traefik reverse proxy for domain HTTPS):"
+      echo "  1) Install & start Traefik now"
+      echo "  2) Skip for now (default - enable anytime in panel Settings)"
+      printf "Choice [2]: "
+      read -r _proxy_choice < /dev/tty || _proxy_choice=""
+      case "${_proxy_choice:-2}" in
+        1) PROXY_CHOICE=install ;;
+        *) PROXY_CHOICE=skip ;;
+      esac
+    else
+      log "Non-interactive install: skipping optional proxy manager (enable anytime in panel Settings, or re-run with --with-proxy)."
+      PROXY_CHOICE=skip
+    fi
+  else
+    log "Existing install detected — skipping proxy-manager choice (updates never add/remove it; manage it in panel Settings)."
+    PROXY_CHOICE=skip
+  fi
+fi
+if [ "${PROXY_CHOICE:-skip}" = "install" ]; then
+  progress "Installing Traefik proxy manager"
+  log "Creating and starting the Traefik proxy app..."
+  if sudo -u "$PANEL_USER" env PYTHONPATH="$PANEL_DIR" "$VENV_PY" - <<'PYEOF'
+from backend.app.services import apps_service
+apps_service.create_app({"name": "traefik-proxy", "kind": "docker", "template": "traefik-proxy"})
+print(apps_service.app_action("traefik-proxy", "up"))
+PYEOF
+  then
+    log "Traefik proxy installed and started. Set its ACME email/Cloudflare token on the panel Settings page, then add hosts on the Proxy page."
+  else
+    warn "Traefik app creation failed — the base panel install is unaffected. Create it anytime from Apps → New app → Docker tab, or Settings."
+  fi
 fi
 
 # Marker for the panel's in-panel updater: proves this installer run
