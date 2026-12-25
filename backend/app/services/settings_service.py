@@ -283,7 +283,32 @@ def check_updates(fetch: bool = True) -> Dict[str, Any]:
     return result
 
 
+def _recover_pending_installer():
+    """If a sudo-installer update was in flight when the panel restarted
+    (its normal course), reconcile state from install.sh's marker file."""
+    try:
+        saved = _load_saved()
+        state = saved.get("updates") or {}
+        la = state.get("last_apply") or {}
+        if not la.get("pending_installer"):
+            return
+        marker = _project_root() / "data" / ".installer-completed"
+        started = int(la.get("installer_started_at") or 0)
+        if marker.exists() and int(marker.stat().st_mtime) >= started:
+            la = dict(la)
+            la.update({"ok": True, "pending_installer": False, "method": "installer",
+                       "recovered_at": int(_time.time()), "error": None})
+            state["last_apply"] = la
+            _save_updates_state(state)
+            try:
+                marker.unlink()
+            except OSError:
+                pass
+    except Exception:
+        pass
+
 def get_update_status() -> Dict[str, Any]:
+    _recover_pending_installer()
     saved = _load_saved()
     state = saved.get("updates") if isinstance(saved.get("updates"), dict) else {}
     result = state.get("result") if isinstance(state.get("result"), dict) else None
@@ -355,6 +380,14 @@ def _apply_update_sync(sudo_password: str = None) -> Dict[str, Any]:
         if needs_sudo:
             log["pending_installer"] = True  # cleared on success below
             root = _project_root()
+            # Persist "installer started" BEFORE launching: the installer
+            # restarts this very service, killing the waiting thread, so
+            # completion is reconciled on the next boot via the marker
+            # file install.sh touches at the end (see _recover_pending_installer).
+            log["installer_started_at"] = int(_time.time())
+            _st = _load_saved().get("updates") or {}
+            _st["last_apply"] = dict(log)
+            _save_updates_state(_st)
             # Run the installer as a transient systemd unit so it survives
             # the panel restart it performs itself (a plain subprocess
             # inside this service gets SIGTERM when the service restarts).
@@ -427,6 +460,7 @@ def start_auto_update_checker():
     _AUTO_THREAD_STARTED = True
 
     def _loop():
+        _recover_pending_installer()
         while True:
             try:
                 saved = _load_saved()

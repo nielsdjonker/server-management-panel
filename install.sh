@@ -353,6 +353,11 @@ print("UFW active:", res.get("ufw_active"), "| container port rules ensured:", l
 PYEOF
 fi
 
+# Marker for the panel's in-panel updater: proves this installer run
+# completed (the panel process itself may have been restarted mid-run by
+# the service restart above, so it cannot always record success itself).
+touch "$PANEL_DIR/data/.installer-completed" 2>/dev/null || true
+
 # --- 7. Summary -------------------------------------------------------------------
 progress "Finishing"
 SERVER_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
