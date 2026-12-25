@@ -353,6 +353,7 @@ def _apply_update_sync(sudo_password: str = None) -> Dict[str, Any]:
         log["pull_output"] = (r.stdout or "")[-500:]
         log["changed_files"] = changed[:20]
         if needs_sudo:
+            log["pending_installer"] = True  # cleared on success below
             root = _project_root()
             pr = subprocess.run(
                 ["sudo", "-S", "-p", "", "bash", "install.sh", "--skip-apt"],
@@ -361,6 +362,7 @@ def _apply_update_sync(sudo_password: str = None) -> Dict[str, Any]:
             if pr.returncode != 0:
                 raise RuntimeError(f"Installer (sudo) failed with exit {pr.returncode} — check the sudo password / install.sh output in the service log.")
             log["ok"] = True
+            log["pending_installer"] = False
             log["method"] = "installer"
             # install.sh already restarted the service; refresh check state
             # if we survive (we may be killed by the restart itself).
