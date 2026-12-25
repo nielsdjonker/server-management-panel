@@ -167,3 +167,196 @@ def apply_port(port: Any) -> Dict[str, Any]:
         "warnings": warnings,
         "note": f"Panel restarting on port {port} — reconnect at http://<server-ip>:{port}",
     }
+
+
+# ------------------------------------------------------------ updates
+import time as _time
+import urllib.error as _urlerr
+import urllib.request as _urlreq
+
+from ..config import PANEL_VERSION
+
+GITHUB_REPO = "nielsdjonker/server-management-panel"
+_AUTO_THREAD_STARTED = False
+
+
+def _parse_version(tag: str):
+    parts = []
+    for chunk in re.split(r"[.\-+]", str(tag or "").lstrip("vV")):
+        m = re.match(r"(\d+)", chunk)
+        parts.append(int(m.group(1)) if m else 0)
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts[:3])
+
+
+def _git(*args, timeout=60, check=False):
+    cmd = ["git", "-C", str(_project_root()), *args]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    if check and r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout).strip()[:300] or "git command failed")
+    return r
+
+
+def _is_git_repo() -> bool:
+    return ( _project_root() / ".git").exists() or _git("rev-parse", "--git-dir", check=False).returncode == 0
+
+
+def _git_tree_clean() -> bool:
+    r = _git("status", "--porcelain", timeout=30)
+    return r.returncode == 0 and not (r.stdout or "").strip()
+
+
+def _save_updates_state(state: Dict[str, Any]):
+    saved = _load_saved()
+    saved["updates"] = state
+    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    SETTINGS_FILE.write_text(json.dumps(saved, indent=2))
+    try:
+        os.chmod(SETTINGS_FILE, 0o600)
+    except OSError:
+        pass
+
+
+def check_updates(fetch: bool = True) -> Dict[str, Any]:
+    """Compare current version with the latest GitHub release + git origin."""
+    result: Dict[str, Any] = {
+        "current_version": PANEL_VERSION,
+        "latest_version": None,
+        "latest_url": None,
+        "published_at": None,
+        "update_available": False,
+        "checked_at": int(_time.time()),
+        "git": {"is_repo": False, "behind": None, "ahead": None, "head_tag": None},
+        "error": None,
+    }
+    # Latest GitHub release
+    try:
+        req = _urlreq.Request(
+            f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest",
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "SMP-Updater"},
+        )
+        with _urlreq.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+        tag = data.get("tag_name") or ""
+        result["latest_version"] = tag.lstrip("vV") or None
+        result["latest_url"] = data.get("html_url")
+        result["published_at"] = data.get("published_at")
+        if tag and _parse_version(tag) > _parse_version(PANEL_VERSION):
+            result["update_available"] = True
+    except Exception as e:
+        result["error"] = f"GitHub release check failed: {e}"
+    # Git state (the authoritative source for applying updates)
+    try:
+        is_repo = _is_git_repo()
+        result["git"]["is_repo"] = is_repo
+        if is_repo:
+            if fetch:
+                _git("fetch", "--tags", "origin", timeout=120)
+            behind = _git("rev-list", "--count", "HEAD..origin/main", timeout=30)
+            ahead = _git("rev-list", "--count", "origin/main..HEAD", timeout=30)
+            if behind.returncode == 0:
+                result["git"]["behind"] = int((behind.stdout or "0").strip() or 0)
+            if ahead.returncode == 0:
+                result["git"]["ahead"] = int((ahead.stdout or "0").strip() or 0)
+            desc = _git("describe", "--tags", "HEAD", timeout=30)
+            result["git"]["head_tag"] = (desc.stdout or "").strip() or None
+            if result["git"]["behind"]:
+                result["update_available"] = True
+    except Exception as e:
+        if not result["error"]:
+            result["error"] = f"Git check failed: {e}"
+    result["auto_update"] = bool(_load_saved().get("auto_update", False))
+    _save_updates_state({"last_check_at": result["checked_at"], "result": result})
+    return result
+
+
+def get_update_status() -> Dict[str, Any]:
+    saved = _load_saved()
+    state = saved.get("updates") if isinstance(saved.get("updates"), dict) else {}
+    result = state.get("result") if isinstance(state.get("result"), dict) else None
+    return {
+        "current_version": PANEL_VERSION,
+        "auto_update": bool(saved.get("auto_update", False)),
+        "last_check_at": state.get("last_check_at"),
+        "last_result": result,
+        "is_git_repo": _is_git_repo(),
+    }
+
+
+def set_auto_update(enabled: bool) -> Dict[str, Any]:
+    saved = _load_saved()
+    saved["auto_update"] = bool(enabled)
+    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    SETTINGS_FILE.write_text(json.dumps(saved, indent=2))
+    try:
+        os.chmod(SETTINGS_FILE, 0o600)
+    except OSError:
+        pass
+    return get_update_status()
+
+
+def _apply_update_sync() -> Dict[str, Any]:
+    """git pull --ff-only + pip install, then restart. Runs in a thread."""
+    log: Dict[str, Any] = {"started_at": int(_time.time()), "error": None, "done_at": None}
+    try:
+        if not _is_git_repo():
+            raise RuntimeError("Not a git checkout — update manually with: git pull && sudo ./install.sh --skip-apt")
+        if not _git_tree_clean():
+            raise RuntimeError("Working tree has uncommitted changes — refusing auto-update (commit/stash them first).")
+        r = _git("pull", "--ff-only", "origin", "main", timeout=300, check=True)
+        log["pull_output"] = (r.stdout or "")[-500:]
+        req = _project_root() / "requirements.txt"
+        venv_py = _project_root() / ".venv" / "bin" / "python"
+        py = str(venv_py) if venv_py.exists() else sys.executable
+        if req.exists():
+            subprocess.run([py, "-m", "pip", "install", "-q", "-r", str(req)],
+                           capture_output=True, text=True, timeout=600, check=True)
+        log["ok"] = True
+    except Exception as e:
+        log["error"] = str(e)[:400]
+        log["ok"] = False
+    log["done_at"] = int(_time.time())
+    state = _load_saved().get("updates") or {}
+    state["last_apply"] = log
+    _save_updates_state(state)
+    if log.get("ok"):
+        threading.Timer(1.0, _restart_service).start()
+    return log
+
+
+def apply_update_async() -> Dict[str, Any]:
+    threading.Thread(target=_apply_update_sync, daemon=True).start()
+    return {"ok": True, "started": True,
+            "note": "Updating in the background (git pull + pip install) — the panel will restart when done. Reopen this page in ~30s."}
+
+
+def start_auto_update_checker():
+    """Daily background checker: if auto_update is on and an update is
+    available (and the tree is clean), apply it. Persisted last-check
+    prevents a restart-loop of checks."""
+    global _AUTO_THREAD_STARTED
+    if _AUTO_THREAD_STARTED:
+        return
+    _AUTO_THREAD_STARTED = True
+
+    def _loop():
+        while True:
+            try:
+                saved = _load_saved()
+                last = 0
+                st = saved.get("updates") if isinstance(saved.get("updates"), dict) else {}
+                if st:
+                    last = int(st.get("last_check_at") or 0)
+                due = (_time.time() - last) >= 20 * 3600
+                if saved.get("auto_update") and due:
+                    res = check_updates(fetch=True)
+                    if res.get("update_available") and res.get("git", {}).get("is_repo"):
+                        if _git_tree_clean():
+                            _apply_update_sync()
+                # wake up hourly; `due` above gates the actual daily check
+                _time.sleep(3600)
+            except Exception:
+                _time.sleep(3600)
+
+    threading.Thread(target=_loop, daemon=True).start()

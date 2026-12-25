@@ -1706,6 +1706,73 @@ async function loadProxy() {
 }
 
 // ---------- Settings (one-time / set-and-forget) ----------
+function renderUpdateStatus(st) {
+  if (!st) return;
+  const tg = $('auto-update-toggle'); if (tg) tg.checked = !!st.auto_update;
+  const box = $('updates-status'), det = $('updates-detail'), btn = $('updates-apply-btn');
+  if (!box) return;
+  const r = st.last_result;
+  const fmtT = ts => ts ? new Date(ts * 1000).toLocaleString() : 'never';
+  if (!r) {
+    box.innerHTML = `<strong>Current version:</strong> ${esc(st.current_version)} — no update check yet.`;
+    det.textContent = st.is_git_repo ? '' : 'Not a git checkout: update manually with git pull && sudo ./install.sh --update.';
+    if (btn) btn.style.display = 'none';
+    return;
+  }
+  const latest = r.latest_version ? 'v' + r.latest_version : 'unknown';
+  if (r.update_available) {
+    box.className = 'notice notice-warn'; box.style.marginBottom = '14px';
+    box.innerHTML = `<strong>Update available:</strong> current v${esc(r.current_version)} → latest ${esc(latest)}` +
+      (r.git && r.git.behind ? ` (${r.git.behind} commit(s) behind origin/main)` : '') + ` — click Update now.`;
+    if (btn) btn.style.display = '';
+  } else {
+    box.className = 'notice notice-info'; box.style.marginBottom = '14px';
+    box.innerHTML = `<strong>Up to date:</strong> v${esc(r.current_version)} is the latest version${r.latest_version ? ' (latest release v' + esc(r.latest_version) + ')' : ''}.`;
+    if (btn) btn.style.display = 'none';
+  }
+  det.textContent = `Last checked: ${fmtT(r.checked_at)}` +
+    (r.published_at ? ` · latest release published ${r.published_at}` : '') +
+    (r.git && r.git.is_repo ? ` · git: ${r.git.behind ?? 0} behind, ${r.git.ahead ?? 0} ahead of origin/main` : ' · not a git checkout') +
+    (r.error ? ` · ${r.error}` : '');
+}
+
+async function loadUpdateStatus() {
+  try {
+    const d = await api('/api/settings/updates');
+    renderUpdateStatus(d.status);
+  } catch (e) {
+    const b = $('updates-status'); if (b) b.textContent = 'Could not load update status: ' + e.message;
+  }
+}
+
+async function checkUpdates() {
+  const btn = $('updates-check-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
+  try {
+    const d = await api('/api/settings/updates/check', { method: 'POST', body: '{}' });
+    renderUpdateStatus({ current_version: d.result.current_version, auto_update: d.result.auto_update, last_result: d.result, is_git_repo: (d.result.git || {}).is_repo });
+    toast(d.result.update_available ? 'Update available!' : 'You are up to date', d.result.update_available ? 'warn' : 'success');
+  } catch (e) { toast('Update check failed: ' + e.message, 'error'); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = 'Check for updates'; } }
+}
+
+async function applyUpdate() {
+  if (!confirm('Update the panel now?\n\nThis pulls the latest code (git pull --ff-only), installs Python dependencies, and restarts the panel. The page will reload in a few seconds.')) return;
+  try {
+    const res = await api('/api/settings/updates/apply', { method: 'POST', body: '{}' });
+    toast(res.note || 'Updating…', 'success');
+    setTimeout(() => location.reload(), 20000);
+  } catch (e) { toast('Update failed to start: ' + e.message, 'error'); }
+}
+
+async function setAutoUpdate(enabled) {
+  try {
+    const d = await api('/api/settings/updates/auto', { method: 'POST', body: JSON.stringify({ enabled }) });
+    toast(enabled ? 'Auto-update ON — checks daily and installs updates automatically' : 'Auto-update OFF', 'success');
+    renderUpdateStatus(d.status);
+  } catch (e) { toast('Failed: ' + e.message, 'error'); }
+}
+
 async function loadSettingsPage() {
   // Panel port
   try {
@@ -1738,6 +1805,7 @@ async function loadSettingsPage() {
   } catch (e) {
     $('settings-traefik-status').textContent = 'Could not load proxy status: ' + e.message;
   }
+  loadUpdateStatus();
 }
 
 async function savePanelPort() {

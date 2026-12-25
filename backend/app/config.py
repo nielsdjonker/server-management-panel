@@ -17,6 +17,7 @@ FILE_ROOTS = [p.strip() for p in FILE_ROOTS if p.strip()]
 
 PANEL_HOST = os.environ.get("PANEL_HOST", "0.0.0.0")
 PANEL_PORT = int(os.environ.get("PANEL_PORT", "8443"))
+PANEL_VERSION = "1.0"
 
 # Default token lifetime (hours)
 TOKEN_TTL_HOURS = 24 * 7

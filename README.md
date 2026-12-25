@@ -183,6 +183,11 @@ Everything you set once and then forget lives on the **Settings** page:
 
 - **Panel port** — change the port the panel itself listens on (see
   *Changing the panel port* below).
+- **Updates** — *Check for updates* compares this install against the
+  latest GitHub release and `origin/main`; **Update now** applies it
+  (git pull --ff-only + pip install + panel restart). The
+  **auto-update toggle** runs the same check daily in the background
+  and installs automatically when the working tree is clean.
 - **Traefik / HTTPS certificates** — ACME (Let's Encrypt) email, optional
   Cloudflare API token, optional wildcard domain. Email and token use
   "remember-if-unchanged": the fields are shown blank (the saved value is

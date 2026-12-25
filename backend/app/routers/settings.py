@@ -18,6 +18,33 @@ def get_settings(user=Depends(get_current_user)):
     return {"settings": settings_service.get_settings()}
 
 
+@router.get("/updates")
+def update_status(user=Depends(get_current_user)):
+    return {"status": settings_service.get_update_status()}
+
+
+class AutoUpdateIn(BaseModel):
+    enabled: bool = False
+
+
+@router.post("/updates/check")
+def check_updates(user=Depends(get_current_user)):
+    try:
+        return {"result": settings_service.check_updates(fetch=True)}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/updates/apply")
+def apply_updates(user=Depends(get_current_user)):
+    return settings_service.apply_update_async()
+
+
+@router.post("/updates/auto")
+def set_auto_update(body: AutoUpdateIn, user=Depends(get_current_user)):
+    return {"status": settings_service.set_auto_update(body.enabled)}
+
+
 @router.post("/port")
 def set_port(body: PortIn, user=Depends(get_current_user)):
     try:

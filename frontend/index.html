@@ -663,6 +663,23 @@
             </div>
 
             <div class="panel" style="margin-bottom:16px;">
+              <div class="panel-header"><div><h3>Updates</h3>
+                <p class="muted">Check GitHub for a newer release of this panel, update in one click, or let it check &amp; update itself daily.</p></div></div>
+              <div class="panel-body">
+                <div class="notice notice-info" id="updates-status" style="margin-bottom:14px">Loading update status…</div>
+                <div class="muted" id="updates-detail" style="font-size:12px; margin-bottom:10px"></div>
+                <div class="row-actions">
+                  <button class="btn btn-secondary" id="updates-check-btn" onclick="checkUpdates()">Check for updates</button>
+                  <button class="btn btn-primary" id="updates-apply-btn" onclick="applyUpdate()" style="display:none">Update now</button>
+                </div>
+                <label style="display:flex; gap:10px; align-items:center; margin:16px 0 6px;">
+                  <input type="checkbox" id="auto-update-toggle" onchange="setAutoUpdate(this.checked)" /> Auto-update: check daily and install updates automatically
+                </label>
+                <div class="field-hint">Applies only when this install is a clean git checkout (git pull --ff-only + pip install, then the panel restarts). If the working tree has uncommitted changes it skips and reports here instead. Full installer refreshes (sudoers/unit) still happen via <code>sudo ./install.sh --update</code>.</div>
+              </div>
+            </div>
+
+            <div class="panel" style="margin-bottom:16px;">
               <div class="panel-header"><div><h3>Traefik / HTTPS certificates</h3>
                 <p class="muted">Let's Encrypt certificates via Cloudflare DNS-01 (works for LAN-only names, no port 80 needed). Proxy hosts themselves are managed on the Proxy page.</p></div></div>
               <div class="panel-body">
@@ -759,6 +776,6 @@
     <div id="toast-container" class="toast-container"></div>
   </div>
 
-  <script src="/static/js/app.js?v=46"></script>
+  <script src="/static/js/app.js?v=47"></script>
 </body>
 </html>

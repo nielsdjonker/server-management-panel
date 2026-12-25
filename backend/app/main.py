@@ -11,7 +11,7 @@ from .routers import auth, system, docker, vms, apps, files as files_router, ter
 BASE_DIR = Path(__file__).resolve().parent
 FRONTEND_DIR = BASE_DIR.parent.parent / "frontend"
 
-app = FastAPI(title="VoidServer Panel", version="1.0")
+app = FastAPI(title="VoidServer Panel", version="1.0")  # keep in sync with config.PANEL_VERSION
 
 app.add_middleware(
     CORSMiddleware,
@@ -58,6 +58,8 @@ def startup():
     try:
         from .services import metrics_service, schedule_service
         metrics_service.start_sampler()
+        from .services import settings_service as _settings_service
+        _settings_service.start_auto_update_checker()
         schedule_service.start_scheduler()
     except Exception:
         pass
