@@ -227,7 +227,9 @@ def check_updates(fetch: bool = True) -> Dict[str, Any]:
         "published_at": None,
         "update_available": False,
         "checked_at": int(_time.time()),
-        "git": {"is_repo": False, "behind": None, "ahead": None, "head_tag": None},
+        "git": {"is_repo": False, "behind": None, "ahead": None, "head_tag": None, "origin_sha": None},
+        "changed_files": [],
+        "requires_sudo": False,
         "error": None,
     }
     # Latest GitHub release
@@ -263,6 +265,16 @@ def check_updates(fetch: bool = True) -> Dict[str, Any]:
             result["git"]["head_tag"] = (desc.stdout or "").strip() or None
             if result["git"]["behind"]:
                 result["update_available"] = True
+                sha_r = _git("rev-parse", "--short=12", "origin/main", timeout=30)
+                if sha_r.returncode == 0:
+                    result["git"]["origin_sha"] = (sha_r.stdout or "").strip() or None
+                diff_r = _git("diff", "--name-only", "HEAD..origin/main", timeout=60)
+                if diff_r.returncode == 0:
+                    files = [ln.strip() for ln in (diff_r.stdout or "").splitlines() if ln.strip()]
+                    result["changed_files"] = files[:50]
+                    # install.sh governs the systemd unit + sudoers; applying
+                    # an update that touches it needs the installer (sudo).
+                    result["requires_sudo"] = "install.sh" in files
     except Exception as e:
         if not result["error"]:
             result["error"] = f"Git check failed: {e}"
@@ -296,16 +308,67 @@ def set_auto_update(enabled: bool) -> Dict[str, Any]:
     return get_update_status()
 
 
-def _apply_update_sync() -> Dict[str, Any]:
-    """git pull --ff-only + pip install, then restart. Runs in a thread."""
-    log: Dict[str, Any] = {"started_at": int(_time.time()), "error": None, "done_at": None}
+def _pending_changed_files():
+    """(behind, changed_files, origin_sha) after a fetch; ([],[],None) on error."""
+    try:
+        _git("fetch", "--tags", "origin", timeout=120)
+        behind_r = _git("rev-list", "--count", "HEAD..origin/main", timeout=30)
+        behind = int((behind_r.stdout or "0").strip() or 0) if behind_r.returncode == 0 else 0
+        files = []
+        if behind:
+            diff_r = _git("diff", "--name-only", "HEAD..origin/main", timeout=60)
+            if diff_r.returncode == 0:
+                files = [ln.strip() for ln in (diff_r.stdout or "").splitlines() if ln.strip()]
+        sha_r = _git("rev-parse", "--short=12", "origin/main", timeout=30)
+        sha = (sha_r.stdout or "").strip() or None if sha_r.returncode == 0 else None
+        return behind, files, sha
+    except Exception:
+        return 0, [], None
+
+
+def _apply_update_sync(sudo_password: str = None) -> Dict[str, Any]:
+    """git pull --ff-only (+ pip, or the sudo installer), then restart.
+
+    Installer-level updates (install.sh changed: unit/sudoers) run
+    `sudo ./install.sh --skip-apt` with the supplied password fed via
+    stdin (never stored/logged); that path restarts the service itself.
+    """
+    log: Dict[str, Any] = {"started_at": int(_time.time()), "error": None, "done_at": None, "ok": False}
+    pw = sudo_password or None
     try:
         if not _is_git_repo():
             raise RuntimeError("Not a git checkout — update manually with: git pull && sudo ./install.sh --skip-apt")
         if not _git_tree_clean():
             raise RuntimeError("Working tree has uncommitted changes — refusing auto-update (commit/stash them first).")
+        _, changed, _sha = _pending_changed_files()
+        _prev = (_load_saved().get("updates") or {}).get("last_apply") or {}
+        needs_sudo = ("install.sh" in changed) or bool(_prev.get("pending_installer"))
+        if needs_sudo and not pw:
+            # Don't pull yet: pulling would hide the install.sh change from
+            # detection. Record the pending installer step for the banner.
+            log["pending_installer"] = True
+            log["changed_files"] = changed[:20]
+            raise RuntimeError("This update changes install.sh (systemd unit/sudoers) and needs the sudo password — use Update and enter it when prompted.")
         r = _git("pull", "--ff-only", "origin", "main", timeout=300, check=True)
         log["pull_output"] = (r.stdout or "")[-500:]
+        log["changed_files"] = changed[:20]
+        if needs_sudo:
+            root = _project_root()
+            pr = subprocess.run(
+                ["sudo", "-S", "-p", "", "bash", "install.sh", "--skip-apt"],
+                cwd=str(root), input=pw + "\n", capture_output=True, text=True, timeout=900)
+            log["installer_output"] = ((pr.stdout or "") + (pr.stderr or ""))[-500:]
+            if pr.returncode != 0:
+                raise RuntimeError(f"Installer (sudo) failed with exit {pr.returncode} — check the sudo password / install.sh output in the service log.")
+            log["ok"] = True
+            log["method"] = "installer"
+            # install.sh already restarted the service; refresh check state
+            # if we survive (we may be killed by the restart itself).
+            try:
+                check_updates(fetch=False)
+            except Exception:
+                pass
+            return log
         req = _project_root() / "requirements.txt"
         venv_py = _project_root() / ".venv" / "bin" / "python"
         py = str(venv_py) if venv_py.exists() else sys.executable
@@ -313,20 +376,36 @@ def _apply_update_sync() -> Dict[str, Any]:
             subprocess.run([py, "-m", "pip", "install", "-q", "-r", str(req)],
                            capture_output=True, text=True, timeout=600, check=True)
         log["ok"] = True
+        log["method"] = "git-pull"
+        try:
+            check_updates(fetch=False)
+        except Exception:
+            pass
     except Exception as e:
         log["error"] = str(e)[:400]
         log["ok"] = False
+    finally:
+        pw = None  # never retained
     log["done_at"] = int(_time.time())
     state = _load_saved().get("updates") or {}
     state["last_apply"] = log
     _save_updates_state(state)
-    if log.get("ok"):
+    if log.get("ok") and log.get("method") == "git-pull":
         threading.Timer(1.0, _restart_service).start()
     return log
 
 
-def apply_update_async() -> Dict[str, Any]:
-    threading.Thread(target=_apply_update_sync, daemon=True).start()
+def apply_update_async(sudo_password: str = None) -> Dict[str, Any]:
+    # Synchronous preflight (fast git fetch/diff) so the UI can prompt
+    # for the sudo password only when the update actually needs it.
+    if _is_git_repo():
+        _behind, changed, _sha = _pending_changed_files()
+        _prev = (_load_saved().get("updates") or {}).get("last_apply") or {}
+        if ("install.sh" in changed or _prev.get("pending_installer")) and not sudo_password:
+            return {"ok": False, "needs_password": True, "requires_sudo": True,
+                    "changed_files": changed[:20],
+                    "note": "This update changes install.sh (systemd unit/sudoers) and needs your sudo password."}
+    threading.Thread(target=_apply_update_sync, kwargs={"sudo_password": sudo_password}, daemon=True).start()
     return {"ok": True, "started": True,
             "note": "Updating in the background (git pull + pip install) — the panel will restart when done. Reopen this page in ~30s."}
 

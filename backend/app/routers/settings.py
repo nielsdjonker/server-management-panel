@@ -35,9 +35,13 @@ def check_updates(user=Depends(get_current_user)):
         raise HTTPException(status_code=400, detail=str(e))
 
 
+class ApplyBody(BaseModel):
+    sudo_password: Optional[str] = None
+
+
 @router.post("/updates/apply")
-def apply_updates(user=Depends(get_current_user)):
-    return settings_service.apply_update_async()
+def apply_updates(body: ApplyBody = None, user=Depends(get_current_user)):
+    return settings_service.apply_update_async((body.sudo_password if body else None))
 
 
 @router.post("/updates/auto")

@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/style.css?v=35" />
+  <link rel="stylesheet" href="/static/css/style.css?v=36" />
 </head>
 <body>
   <div id="app">
@@ -145,6 +145,13 @@
       </aside>
 
       <main class="main">
+        <div id="update-banner" class="notice notice-warn update-banner" style="display:none">
+          <span id="update-banner-text"></span>
+          <span class="row-actions" style="margin-left:auto; flex-shrink:0">
+            <button class="btn btn-small btn-primary" onclick="startUpdate()">Update now</button>
+            <button class="btn btn-small btn-ghost" onclick="dismissUpdateBanner()" title="Dismiss until the next update">✕</button>
+          </span>
+        </div>
         
 
         <div class="content">
@@ -776,6 +783,6 @@
     <div id="toast-container" class="toast-container"></div>
   </div>
 
-  <script src="/static/js/app.js?v=47"></script>
+  <script src="/static/js/app.js?v=48"></script>
 </body>
 </html>

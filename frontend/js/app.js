@@ -312,10 +312,12 @@ async function loadHostPill() {
 function loadGlobalStatus() {
   loadHostPill();
   loadRootStatus();
+  loadUpdateBanner();
 }
 
 async function loadDashboard() {
   loadRootStatus();
+  loadUpdateBanner();
   loadMetrics();
   const s = await loadHostPill();
   if (s) {
@@ -1706,8 +1708,45 @@ async function loadProxy() {
 }
 
 // ---------- Settings (one-time / set-and-forget) ----------
+let _lastUpdateResult = null;
+let _lastBannerFetch = 0;
+
+function renderUpdateBanner(st) {
+  const banner = $('update-banner');
+  if (!banner || !st || !st.last_result) return;
+  _lastUpdateResult = st.last_result;
+  const r = st.last_result;
+  const sha = (r.git && r.git.origin_sha) || '';
+  const dismissed = localStorage.getItem('panel.update.dismissed_sha') || '';
+  if (!r.update_available || (sha && dismissed === sha)) { banner.style.display = 'none'; return; }
+  const txt = $('update-banner-text');
+  if (txt) txt.innerHTML = `<strong>Update available</strong> — current v${esc(r.current_version)}` +
+    (r.latest_version ? `, latest v${esc(r.latest_version)}` : '') +
+    (r.git && r.git.behind ? ` (${r.git.behind} commit(s) behind)` : '') +
+    (r.requires_sudo ? ' · this update changes installer/system settings and needs your sudo password' : '');
+  banner.style.display = 'flex';
+}
+
+async function loadUpdateBanner(force) {
+  const now = Date.now();
+  if (!force && now - _lastBannerFetch < 3600000) return;
+  _lastBannerFetch = now;
+  try {
+    const d = await api('/api/settings/updates');
+    renderUpdateBanner(d.status);
+  } catch (e) { /* banner is best-effort */ }
+}
+
+function dismissUpdateBanner() {
+  const sha = (_lastUpdateResult && _lastUpdateResult.git && _lastUpdateResult.git.origin_sha) || '';
+  if (sha) localStorage.setItem('panel.update.dismissed_sha', sha);
+  const b = $('update-banner'); if (b) b.style.display = 'none';
+}
+
 function renderUpdateStatus(st) {
   if (!st) return;
+  _lastUpdateResult = st.last_result || _lastUpdateResult;
+  renderUpdateBanner(st);
   const tg = $('auto-update-toggle'); if (tg) tg.checked = !!st.auto_update;
   const box = $('updates-status'), det = $('updates-detail'), btn = $('updates-apply-btn');
   if (!box) return;
@@ -1756,13 +1795,48 @@ async function checkUpdates() {
   finally { if (btn) { btn.disabled = false; btn.textContent = 'Check for updates'; } }
 }
 
-async function applyUpdate() {
-  if (!confirm('Update the panel now?\n\nThis pulls the latest code (git pull --ff-only), installs Python dependencies, and restarts the panel. The page will reload in a few seconds.')) return;
+function openUpdatePasswordModal() {
+  showModal('Sudo password required', `
+    <div class="notice notice-warn" style="margin-bottom:14px">This update changes installer/system settings (systemd unit / sudoers), so it must run <code>sudo ./install.sh --skip-apt</code>. Enter your server sudo password to continue — it is used once for this update and never stored.</div>
+    <label class="field"><span>Sudo password</span><input type="password" id="update-sudo-password" autocomplete="current-password" placeholder="Your sudo password" /></label>
+    <div id="update-pw-error" class="form-error" style="display:none"></div>
+  `, `
+    <button class="btn btn-ghost" onclick="hideModal(true)">Cancel</button>
+    <button class="btn btn-primary" onclick="submitUpdateWithPassword()">Start update</button>
+  `);
+  setTimeout(() => { const el = $('update-sudo-password'); if (el) el.focus(); }, 50);
+}
+
+async function submitUpdateWithPassword() {
+  const pw = $('update-sudo-password').value;
+  const err = $('update-pw-error');
+  if (!pw) { err.textContent = 'Enter your sudo password.'; err.style.display = 'block'; return; }
+  hideModal(true);
+  doApplyUpdate(pw, true);
+}
+
+async function doApplyUpdate(sudoPassword, viaInstaller) {
   try {
-    const res = await api('/api/settings/updates/apply', { method: 'POST', body: '{}' });
+    const res = await api('/api/settings/updates/apply', { method: 'POST', body: JSON.stringify({ sudo_password: sudoPassword || undefined }) });
+    if (res.needs_password) {
+      toast('This update needs your sudo password for the installer changes.', 'warn');
+      openUpdatePasswordModal();
+      return;
+    }
     toast(res.note || 'Updating…', 'success');
-    setTimeout(() => location.reload(), 20000);
+    setTimeout(() => location.reload(), viaInstaller ? 45000 : 20000);
   } catch (e) { toast('Update failed to start: ' + e.message, 'error'); }
+}
+
+async function startUpdate() {
+  const r = _lastUpdateResult;
+  if (r && r.requires_sudo) { openUpdatePasswordModal(); return; }
+  if (!confirm('Update the panel now?\n\nThis pulls the latest code (git pull --ff-only), installs Python dependencies, and restarts the panel. The page will reload in a few seconds.')) return;
+  doApplyUpdate(null, false);
+}
+
+async function applyUpdate() {
+  startUpdate();
 }
 
 async function setAutoUpdate(enabled) {
