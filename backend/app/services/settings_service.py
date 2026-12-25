@@ -355,9 +355,14 @@ def _apply_update_sync(sudo_password: str = None) -> Dict[str, Any]:
         if needs_sudo:
             log["pending_installer"] = True  # cleared on success below
             root = _project_root()
+            # Run the installer as a transient systemd unit so it survives
+            # the panel restart it performs itself (a plain subprocess
+            # inside this service gets SIGTERM when the service restarts).
             pr = subprocess.run(
-                ["sudo", "-S", "-p", "", "bash", "install.sh", "--skip-apt"],
-                cwd=str(root), input=pw + "\n", capture_output=True, text=True, timeout=900)
+                ["sudo", "-S", "-p", "", "systemd-run", "--unit=smp-installer-update",
+                 "--collect", "--wait", f"--working-directory={root}",
+                 "--property=TimeoutStartSec=900", "/bin/bash", "install.sh", "--skip-apt"],
+                input=pw + "\n", capture_output=True, text=True, timeout=960)
             log["installer_output"] = ((pr.stdout or "") + (pr.stderr or ""))[-500:]
             if pr.returncode != 0:
                 raise RuntimeError(f"Installer (sudo) failed with exit {pr.returncode} — check the sudo password / install.sh output in the service log.")
