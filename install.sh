@@ -82,6 +82,7 @@ Usage: sudo $0 [--user USER] [--port PORT] [--panel-dir DIR] [--skip-apt] [--upd
   --user USER   OS user the panel runs as (default: the sudo user)
   --port PORT   Panel TCP port (default: 8443, or the port saved on the
                 Settings page; can also be changed later in the panel)
+  --with-wg     Install the WG-Easy WireGuard VPN app during a FRESH install
   --with-proxy  Install the Traefik proxy manager app during a FRESH install
   --without-proxy  Skip the proxy manager (base install; enable anytime in Settings)
   --skip-apt    Skip apt-get update/install (only refresh venv, sudoers + service; used by in-panel updates)
@@ -96,6 +97,8 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --port) PANEL_PORT="${2:?--port needs a value}"; PORT_EXPLICIT=1; shift 2 ;;
     --user) PANEL_USER="${2:?--user needs a value}"; shift 2 ;;
+    --with-wg) WG_CHOICE=install; shift ;;
+    --without-wg) WG_CHOICE=skip; shift ;;
     --with-proxy) PROXY_CHOICE=install; shift ;;
     --without-proxy) PROXY_CHOICE=skip; shift ;;
     --skip-apt) SKIP_APT=1; shift ;;
@@ -488,6 +491,47 @@ PYEOF
     log "Traefik proxy installed and started. Set its ACME email/Cloudflare token on the panel Settings page, then add hosts on the Proxy page."
   else
     warn "Traefik app creation failed — the base panel install is unaffected. Create it anytime from Apps → New app → Docker tab, or Settings."
+  fi
+fi
+
+# --- 6c. Optional WG-Easy WireGuard VPN (fresh installs only) -------------------
+# Same deal as the proxy manager: base installs ship without it, updates
+# skip the question (and never remove an existing WG-Easy app), and it
+# can be created any time later from the panel's VPN page / Apps page.
+if [ -z "${WG_CHOICE:-}" ]; then
+  if [ "$FRESH_INSTALL" -eq 1 ]; then
+    if [ -t 0 ]; then
+      echo ""
+      echo "WireGuard VPN (WG-Easy web panel, UDP 51820):"
+      echo "  1) Install & start WG-Easy now"
+      echo "  2) Skip for now (default - enable anytime in panel Settings/VPN page)"
+      printf "Choice [2]: "
+      read -r _wg_choice < /dev/tty || _wg_choice=""
+      case "${_wg_choice:-2}" in
+        1) WG_CHOICE=install ;;
+        *) WG_CHOICE=skip ;;
+      esac
+    else
+      log "Non-interactive install: skipping optional WG-Easy VPN (enable anytime in panel VPN page, or re-run with --with-wg)."
+      WG_CHOICE=skip
+    fi
+  else
+    log "Existing install detected — skipping WG-Easy choice (manage it on the panel VPN page)."
+    WG_CHOICE=skip
+  fi
+fi
+if [ "${WG_CHOICE:-skip}" = "install" ]; then
+  progress "Installing WG-Easy VPN"
+  log "Creating and starting the WG-Easy app (web UI on port 51821, WireGuard UDP 51820)..."
+  if sudo -u "$PANEL_USER" env PYTHONPATH="$PANEL_DIR" "$VENV_PY" - <<'PYEOF'
+from backend.app.services import apps_service
+apps_service.create_app({"name": "wg-easy", "kind": "docker", "template": "wg-easy", "port": 51821})
+print(apps_service.app_action("wg-easy", "up"))
+PYEOF
+  then
+    log "WG-Easy installed and started. Open the panel VPN page for the setup wizard; forward UDP 51820 on your router for outside access."
+  else
+    warn "WG-Easy creation failed — the base panel install is unaffected. Create it anytime from the panel VPN page."
   fi
 fi
 

@@ -333,6 +333,16 @@ from the top-bar selector — the master proxies API calls to the worker
 (workers also remain fully usable standalone). Terminal and VM console
 are not proxied; open that server's own panel for those.
 
+### VPN (WG-Easy)
+Optional WireGuard VPN with a web panel, integrated into this panel:
+the **VPN page** embeds the WG-Easy interface (status, Open-panel
+button, setup wizard on first run) and can create/start the app in one
+click. Clients connect on **UDP 51820**; the web UI is on the app's
+port (51821 by default) and best reached from the LAN/VPN or behind
+Traefik — forward UDP 51820 on your router for outside access. Fresh
+installs can also opt in during installation (`--with-wg`); updates
+skip that choice and never remove an existing WG-Easy app.
+
 ### Files
 Browse/upload/download/edit/rename/delete within configured roots
 (default `/home,/srv,/var/www,/mnt`, `/tmp`, your home, and container

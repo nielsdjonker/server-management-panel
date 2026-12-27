@@ -18,7 +18,7 @@ const state = {
 
 // ---------- Remember where the user was (survives refresh) ----------
 const UI_STATE_KEY = 'panel.ui.v1';
-const VALID_PAGES = ['dashboard','apps','proxy','vms','files','schedules','firewall','servers','terminal','settings'];
+const VALID_PAGES = ['dashboard','apps','proxy','vpn','vms','files','schedules','firewall','servers','terminal','settings'];
 function loadUiState() {
   try { return JSON.parse(localStorage.getItem(UI_STATE_KEY) || '{}') || {}; } catch { return {}; }
 }
@@ -237,6 +237,7 @@ const pageMeta = {
   vms: { title: 'Virtual Machines', sub: 'KVM/libvirt virtual machines' },
   proxy: { title: 'Proxy (domains)', sub: 'Traefik reverse proxy: domains/IPs → backends' },
   files: { title: 'Files', sub: 'Browse and manage server files' },
+  vpn: { title: 'VPN (WireGuard)', sub: 'WG-Easy management panel (embedded)' },
   firewall: { title: 'Firewall', sub: 'UFW host firewall rules and ports' },
   schedules: { title: 'Schedules', sub: 'Scheduled restarts (host, containers, apps, VMs)' },
   servers: { title: 'Servers', sub: 'Multi-server: master mode and registered workers' },
@@ -264,6 +265,7 @@ function navigate(page) {
   if (page === 'apps') { loadApps(); loadDocker(); }
   if (page === 'vms') loadVMs();
   if (page === 'proxy') loadProxy();
+  if (page === 'vpn') loadVPN();
   if (page === 'files') initFiles();
   if (page === 'schedules') loadSchedules();
   if (page === 'servers') loadServersPage();
@@ -1671,6 +1673,57 @@ async function submitCreateVM() {
   } finally {
     btn.disabled = false; btn.textContent = 'Create VM';
   }
+}
+
+
+// ---------- VPN (WG-Easy integration) ----------
+async function loadVPN() {
+  const status = $('vpn-status'), notInstalled = $('vpn-not-installed'),
+        frameWrap = $('vpn-frame-wrap'), frame = $('vpn-frame'), openBtn = $('vpn-open-btn');
+  if (!status) return;
+  let app = null;
+  try {
+    const d = await api('/api/apps');
+    app = (d.apps || []).find(a => a.template === 'wg-easy') || null;
+  } catch (e) {
+    status.className = 'notice notice-warn'; status.style.marginBottom = '14px';
+    status.textContent = 'Could not load apps: ' + e.message;
+    return;
+  }
+  if (!app) {
+    status.className = 'notice notice-warn'; status.style.marginBottom = '14px';
+    status.innerHTML = '<strong>WG-Easy is not installed.</strong> Create it below (or in New app → Docker tab) and it will appear embedded here.';
+    if (notInstalled) notInstalled.style.display = '';
+    if (frameWrap) frameWrap.style.display = 'none';
+    if (openBtn) openBtn.style.display = 'none';
+    return;
+  }
+  if (notInstalled) notInstalled.style.display = 'none';
+  const url = `http://${location.hostname}:${app.port || 51821}/`;
+  const running = app.status === 'running';
+  status.className = 'notice ' + (running ? 'notice-info' : 'notice-warn');
+  status.style.marginBottom = '14px';
+  status.innerHTML = running
+    ? `<strong>WG-Easy running</strong> (app “${esc(app.display_name || app.name)}”, web panel on port ${esc(app.port)}) — embedded below; clients connect via UDP 51820.`
+    : `<strong>WG-Easy is ${esc(app.status || 'stopped')}</strong> — start it on the Apps page (or the button below retries) to embed the panel.`;
+  if (openBtn) {
+    openBtn.href = url;
+    openBtn.style.display = running ? '' : 'none';
+  }
+  if (frameWrap && frame) {
+    frameWrap.style.display = running ? '' : 'none';
+    if (running && frame.getAttribute('src') !== url) frame.setAttribute('src', url);
+  }
+}
+
+async function createWgApp() {
+  if (!confirm('Create and start the WG-Easy VPN app now?\n\nWeb panel on port 51821, WireGuard on UDP 51820. You will complete the WG-Easy setup wizard in the panel that appears here.')) return;
+  try {
+    await api('/api/apps', { method: 'POST', body: JSON.stringify({ name: 'wg-easy', kind: 'docker', template: 'wg-easy', port: 51821 }) });
+    await api('/api/apps/wg-easy/action', { method: 'POST', body: JSON.stringify({ action: 'up' }) });
+    toast('WG-Easy created and starting — complete the setup wizard', 'success');
+    setTimeout(loadVPN, 4000);
+  } catch (e) { toast('Failed to create WG-Easy: ' + e.message, 'error'); }
 }
 
 // ---------- Proxy (Traefik) ----------
