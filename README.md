@@ -20,7 +20,7 @@ so it all comes back on its own after a reboot. Works on desktop and phone
 
 ## Install (one command)
 
-On a clean Ubuntu Server:
+On a clean **Ubuntu Server** or **Fedora Server**:
 
 ```bash
 chmod +x install.sh
@@ -81,6 +81,17 @@ it. Updates skip that question, and Traefik can be enabled at any time
 later from the panel's Settings page.
 
 Releases are tagged on GitHub (`v1.0`, …) — see *Versions & releases* below.
+
+**Fedora / RHEL-family notes:** the installer auto-detects the distro
+from `/etc/os-release`. On Fedora it uses `dnf` (packages as mapped in
+`install.sh`), installs Docker CE via Docker's official script (Fedora
+ships Podman by default — the panel needs Docker + Compose), detects
+UEFI firmware under `/usr/share/OVMF/OVMF_CODE.fd` (edk2-ovmf), and
+replaces `firewalld` with **UFW**, which is what the panel's firewall
+screen manages. SELinux stays enforcing by default; if a container
+fails with permission errors on its bind-mounted data, relabel that
+volume with `:z` in its compose file (or set SELinux permissive) —
+home-directory mounts are the usual trigger.
 
 Updates on an installed server:
 

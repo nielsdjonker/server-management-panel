@@ -743,7 +743,7 @@ def create_vm(spec: Dict[str, Any]):
         # q35 + OVMF firmware (HAOS and other GPT/EFI appliance images
         # will not boot at all under the default SeaBIOS/i440fx setup).
         if not Path(OVMF_CODE).exists():
-            raise RuntimeError(f"UEFI firmware not found ({OVMF_CODE}). Install the ovmf package.")
+            raise RuntimeError(f"UEFI firmware not found ({OVMF_CODE}). Install the ovmf (Debian/Ubuntu) or edk2-ovmf (Fedora/RHEL) package.")
         base_cmd += ["--machine", "q35"]
 
     if mode == "template":
@@ -793,8 +793,17 @@ def create_vm(spec: Dict[str, Any]):
     return {"ok": True, "mode": "iso", "boot_type": boot_type, "output": (r.stdout + r.stderr).strip()}
 
 
-OVMF_CODE = "/usr/share/OVMF/OVMF_CODE_4M.fd"
-OVMF_VARS_TEMPLATE = "/usr/share/OVMF/OVMF_VARS_4M.fd"
+# UEFI firmware locations differ by distro: Debian/Ubuntu ship the
+# "_4M" variants, Fedora/RHEL (edk2-ovmf) uses the plain names.
+_OVMF_CANDIDATES = [
+    ("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd"),
+    ("/usr/share/OVMF/OVMF_CODE.fd", "/usr/share/OVMF/OVMF_VARS.fd"),
+    ("/usr/share/edk2/ovmf/OVMF_CODE.fd", "/usr/share/edk2/ovmf/OVMF_VARS.fd"),
+]
+OVMF_CODE, OVMF_VARS_TEMPLATE = next(
+    ((c, v) for c, v in _OVMF_CANDIDATES if Path(c).exists() and Path(v).exists()),
+    _OVMF_CANDIDATES[0],
+)
 
 
 def _normalize_boot_type(value) -> str:
@@ -876,7 +885,7 @@ def _set_boot_type(name: str, boot_type: str) -> None:
 
     if bt == "uefi":
         if not Path(OVMF_CODE).exists() or not Path(OVMF_VARS_TEMPLATE).exists():
-            raise RuntimeError(f"UEFI firmware not found ({OVMF_CODE} / {OVMF_VARS_TEMPLATE}). Install the ovmf package.")
+            raise RuntimeError(f"UEFI firmware not found ({OVMF_CODE} / {OVMF_VARS_TEMPLATE}). Install the ovmf (Debian/Ubuntu) or edk2-ovmf (Fedora/RHEL) package.")
         os_el.set("firmware", "efi")
         type_el.set("machine", "q35")
         # libvirt refuses UEFI without ACPI ("UEFI requires ACPI on this

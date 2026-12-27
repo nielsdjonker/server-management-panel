@@ -168,7 +168,24 @@ if ! find_panel_dir; then
   die "Could not find the panel folder (searched: script folder + parents, current folder + parents, and subfolders of both). Place this script anywhere inside your panel folder (any folder name/subfolder works), or pass --panel-dir /path/to/panel."
 fi
 
+# --- Distro detection (Ubuntu/Debian via apt, Fedora/RHEL-family via dnf) -----
+SMP_OS_RELEASE_FILE="${SMP_OS_RELEASE_FILE:-/etc/os-release}"
+DISTRO_ID="$(grep -E '^ID=' "$SMP_OS_RELEASE_FILE" 2>/dev/null | head -1 | cut -d= -f2 | tr -d '"' | tr -d "'" || true)"
+DISTRO_ID_LIKE="$(grep -E '^ID_LIKE=' "$SMP_OS_RELEASE_FILE" 2>/dev/null | head -1 | cut -d= -f2 | tr -d '"' | tr -d "'" || true)"
+DISTRO_FAMILY=""
+case "$DISTRO_ID" in
+  ubuntu|debian) DISTRO_FAMILY="debian" ;;
+  fedora|rhel|centos|rocky|almalinux) DISTRO_FAMILY="dnf" ;;
+  *)
+    case " $DISTRO_ID_LIKE " in
+      *" debian "*) DISTRO_FAMILY="debian" ;;
+      *" rhel "*|*" fedora "*) DISTRO_FAMILY="dnf" ;;
+    esac
+    ;;
+esac
+
 if [ "$DETECT_ONLY" -eq 1 ]; then
+  echo "DISTRO_DETECTED=${DISTRO_ID:-unknown} (family: ${DISTRO_FAMILY:-unsupported})"
   echo "PANEL_DIR=$PANEL_DIR"
   exit 0
 fi
@@ -238,6 +255,10 @@ EOF
   esac
 fi
 
+if [ -z "${DISTRO_FAMILY:-}" ]; then
+  die "Unsupported distribution '${DISTRO_ID:-unknown}'. Supported: Ubuntu/Debian (apt) and Fedora/RHEL-family (dnf)."
+fi
+
 export DEBIAN_FRONTEND=noninteractive
 
 echo "======================================================================"
@@ -265,8 +286,28 @@ if [ "$UPDATE_CODE" -eq 1 ]; then
 fi
 
 # --- 1. System packages --------------------------------------------------------
-progress "System packages (apt)"
-if [ "$SKIP_APT" -eq 0 ]; then
+progress "System packages ($DISTRO_FAMILY)"
+if [ "$SKIP_APT" -eq 0 ] && [ "$DISTRO_FAMILY" = "dnf" ]; then
+  log "Fedora/RHEL-family install (dnf): Python, KVM/libvirt, UFW..."
+  # python3-pip also provides a working venv module on Fedora.
+  run_root dnf install -y \
+    python3-pip git curl avahi-daemon bridge-utils ufw \
+    qemu-system-x86 qemu-img libvirt edk2-ovmf osinfo-db
+  # virt-install lives in its own package on Fedora 43+ ("virtinst" before):
+  run_root dnf install -y virt-install || run_root dnf install -y virtinst
+  # Docker: Fedora ships Podman natively; the panel needs Docker + the
+  # Compose plugin, so use Docker's official installer when missing.
+  if command -v docker >/dev/null 2>&1; then
+    log "Docker already present."
+  else
+    log "Installing Docker CE (official get.docker.com script)..."
+    curl -fsSL https://get.docker.com | run_root sh
+  fi
+  # The panel's firewall management is UFW-based; on Fedora/RHEL the
+  # default firewalld must yield to it (same as docs say for the port).
+  run_root systemctl disable --now firewalld >/dev/null 2>&1 || true
+  run_root systemctl enable ufw >/dev/null 2>&1 || true
+elif [ "$SKIP_APT" -eq 0 ]; then
   log "Updating package lists..."
   run_root apt-get update -y
   log "Installing system packages (Docker, KVM/libvirt, Python venv, UFW)..."
@@ -283,7 +324,7 @@ if [ "$SKIP_APT" -eq 0 ]; then
   # runs as a Docker container managed from the Settings/Proxy pages —
   # nothing proxy-related needs installing on the host any more.
 else
-  warn "Skipping apt (--skip-apt). Docker/libvirt must already be installed."
+  warn "Skipping package install (--skip-apt). Docker/libvirt must already be installed."
 fi
 
 # --- 2. Enable services + group membership -------------------------------------
