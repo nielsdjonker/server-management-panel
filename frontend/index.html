@@ -461,7 +461,7 @@
           <section id="page-vpn" class="page">
             <div class="page-header-row">
               <div>
-                <p class="muted">WireGuard VPN via WG-Easy — the management panel embedded below. Clients connect on UDP 51820.</p>
+                <p class="muted">WireGuard VPN clients, managed natively by this panel (via the WG-Easy API) — no embedded web page for day-to-day use.</p>
               </div>
               <div class="row-actions">
                 <button class="btn btn-ghost" onclick="loadVPN()">Refresh</button>
@@ -469,6 +469,7 @@
               </div>
             </div>
             <div id="vpn-status" class="notice notice-info" style="margin-bottom:14px">Checking WG-Easy status…</div>
+
             <div class="panel" id="vpn-not-installed" style="display:none">
               <div class="panel-body" style="text-align:center; padding:28px 18px">
                 <div class="empty-icon">🔒</div>
@@ -477,12 +478,50 @@
                 <button class="btn btn-primary" onclick="createWgApp()">Create &amp; start WG-Easy</button>
               </div>
             </div>
-            <div class="panel" id="vpn-frame-wrap" style="display:none">
+
+            <div class="panel" id="vpn-setup-wrap" style="display:none">
+              <div class="panel-header"><div>
+                <h3>First-time setup</h3>
+                <p class="muted">Complete the WG-Easy setup wizard below (create your admin user), then save those credentials here so this page can manage clients natively.</p>
+              </div></div>
               <div class="panel-body" style="padding:12px">
-                <iframe id="vpn-frame" title="WG-Easy management panel" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads" style="width:100%;height:calc(100dvh - 330px);min-height:440px;border:1px solid var(--border);border-radius:4px;background:#111;display:block"></iframe>
+                <iframe id="vpn-frame" title="WG-Easy setup wizard" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads" style="width:100%;height:calc(100dvh - 430px);min-height:420px;border:1px solid var(--border);border-radius:4px;background:#111;display:block"></iframe>
               </div>
             </div>
-            <div class="notice notice-info">First visit opens the WG-Easy setup wizard (create your admin user there). For access from outside your LAN, forward **UDP 51820** on your router to this server and set the endpoint accordingly in WG-Easy; the web panel itself is best reached from your LAN/VPN or behind the Traefik proxy.</div>
+
+            <div class="panel" id="vpn-creds-panel" style="display:none">
+              <div class="panel-header"><div><h3> Connect WG-Easy</h3>
+                <p class="muted">Save the WG-Easy admin login once — the panel then talks to its local API (Basic Auth) to list/create clients. Stored server-side in <code>data/wg_credentials.json</code> (600), never shown again. Note: API access doesn't work while WG-Easy 2FA is enabled.</p></div></div>
+              <div class="panel-body">
+                <div class="form-row">
+                  <label class="field"><span>WG-Easy username</span><input type="text" id="vpn-username" autocomplete="off" /></label>
+                  <label class="field"><span>WG-Easy password</span><input type="password" id="vpn-password" autocomplete="new-password" placeholder="Leave blank to keep saved password" /></label>
+                </div>
+                <div class="row-actions">
+                  <button class="btn btn-primary" onclick="saveVpnCredentials()">Save &amp; connect</button>
+                  <button class="btn btn-ghost" onclick="clearVpnCredentials()">Forget credentials</button>
+                </div>
+                <div id="vpn-creds-hint" class="field-hint" style="margin-top:8px"></div>
+              </div>
+            </div>
+
+            <div class="panel" id="vpn-clients-panel" style="display:none">
+              <div class="panel-header">
+                <div>
+                  <h3>WireGuard clients</h3>
+                  <p class="muted" id="vpn-clients-sub">-</p>
+                </div>
+              </div>
+              <div class="panel-body">
+                <div class="form-row" style="align-items:end">
+                  <label class="field" style="margin-bottom:0"><span>New client name</span><input type="text" id="vpn-new-client" placeholder="e.g. phone, laptop" /></label>
+                  <button class="btn btn-primary" onclick="createVpnClient()">+ Create client</button>
+                </div>
+                <div id="vpn-clients-grid" class="cards-grid" style="margin-top:16px"></div>
+              </div>
+            </div>
+
+            <div class="notice notice-info">Clients connect on <strong>UDP 51820</strong> — forward that port on your router for access from outside your LAN, and set the endpoint accordingly in WG-Easy. Download a client's <code>.conf</code> or QR code from its tile to connect a device.</div>
           </section>
           <!-- FIREWALL -->
           <section id="page-firewall" class="page">
@@ -814,6 +853,6 @@
     <div id="toast-container" class="toast-container"></div>
   </div>
 
-  <script src="/static/js/app.js?v=49"></script>
+  <script src="/static/js/app.js?v=50"></script>
 </body>
 </html>

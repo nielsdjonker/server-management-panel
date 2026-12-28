@@ -334,14 +334,19 @@ from the top-bar selector — the master proxies API calls to the worker
 are not proxied; open that server's own panel for those.
 
 ### VPN (WG-Easy)
-Optional WireGuard VPN with a web panel, integrated into this panel:
-the **VPN page** embeds the WG-Easy interface (status, Open-panel
-button, setup wizard on first run) and can create/start the app in one
-click. Clients connect on **UDP 51820**; the web UI is on the app's
-port (51821 by default) and best reached from the LAN/VPN or behind
-Traefik — forward UDP 51820 on your router for outside access. Fresh
-installs can also opt in during installation (`--with-wg`); updates
-skip that choice and never remove an existing WG-Easy app.
+Optional WireGuard VPN, integrated into this panel: the **VPN page**
+manages WG-Easy clients **natively in the panel's own interface**
+(list/create/enable/disable/delete clients, download `.conf`, show QR
+codes) by talking to WG-Easy's local API with Basic Auth — save the
+WG-Easy admin credentials once on that page (stored mode-600 in
+`data/wg_credentials.json`; API access requires WG-Easy 2FA disabled).
+The WG-Easy web UI itself is only embedded for the first-run setup
+wizard, and an *Open WG-Easy panel* button remains in the page header.
+Clients connect on **UDP 51820**; the web UI is on the app's port
+(51821 by default) — forward UDP 51820 on your router for outside
+access. Fresh installs can also opt in during installation
+(`--with-wg`); updates skip that choice and never remove an existing
+WG-Easy app.
 
 ### Files
 Browse/upload/download/edit/rename/delete within configured roots

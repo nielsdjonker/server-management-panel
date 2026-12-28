@@ -6,7 +6,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
 from .auth import ensure_admin
-from .routers import auth, system, docker, vms, apps, files as files_router, terminal, firewall as firewall_router, proxy as proxy_router, schedules as schedules_router, servers as servers_router, settings as settings_router
+from .routers import auth, system, docker, vms, apps, files as files_router, terminal, firewall as firewall_router, proxy as proxy_router, schedules as schedules_router, servers as servers_router, settings as settings_router, vpn as vpn_router
 
 BASE_DIR = Path(__file__).resolve().parent
 FRONTEND_DIR = BASE_DIR.parent.parent / "frontend"
@@ -33,6 +33,7 @@ app.include_router(proxy_router.router)
 app.include_router(schedules_router.router)
 app.include_router(servers_router.router)
 app.include_router(settings_router.router)
+app.include_router(vpn_router.router)
 
 
 @app.on_event("startup")

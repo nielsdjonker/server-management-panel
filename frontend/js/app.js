@@ -1676,52 +1676,194 @@ async function submitCreateVM() {
 }
 
 
-// ---------- VPN (WG-Easy integration) ----------
+// ---------- VPN (WG-Easy, native management via its API) ----------
+let _vpnPort = 51821;
+
+function _vpnShow(id, show) { const el = $(id); if (el) el.style.display = show ? '' : 'none'; }
+
 async function loadVPN() {
-  const status = $('vpn-status'), notInstalled = $('vpn-not-installed'),
-        frameWrap = $('vpn-frame-wrap'), frame = $('vpn-frame'), openBtn = $('vpn-open-btn');
+  const status = $('vpn-status');
   if (!status) return;
-  let app = null;
+  let st;
   try {
-    const d = await api('/api/apps');
-    app = (d.apps || []).find(a => a.template === 'wg-easy') || null;
+    st = (await api('/api/vpn/status')).status;
   } catch (e) {
     status.className = 'notice notice-warn'; status.style.marginBottom = '14px';
-    status.textContent = 'Could not load apps: ' + e.message;
+    status.textContent = 'Could not load VPN status: ' + e.message;
     return;
   }
-  if (!app) {
-    status.className = 'notice notice-warn'; status.style.marginBottom = '14px';
-    status.innerHTML = '<strong>WG-Easy is not installed.</strong> Create it below (or in New app → Docker tab) and it will appear embedded here.';
-    if (notInstalled) notInstalled.style.display = '';
-    if (frameWrap) frameWrap.style.display = 'none';
-    if (openBtn) openBtn.style.display = 'none';
-    return;
-  }
-  if (notInstalled) notInstalled.style.display = 'none';
-  const url = `http://${location.hostname}:${app.port || 51821}/`;
-  const running = app.status === 'running';
-  status.className = 'notice ' + (running ? 'notice-info' : 'notice-warn');
-  status.style.marginBottom = '14px';
-  status.innerHTML = running
-    ? `<strong>WG-Easy running</strong> (app “${esc(app.display_name || app.name)}”, web panel on port ${esc(app.port)}) — embedded below; clients connect via UDP 51820.`
-    : `<strong>WG-Easy is ${esc(app.status || 'stopped')}</strong> — start it on the Apps page (or the button below retries) to embed the panel.`;
+  _vpnPort = st.port || 51821;
+  const url = `http://${location.hostname}:${_vpnPort}/`;
+  const openBtn = $('vpn-open-btn');
   if (openBtn) {
     openBtn.href = url;
-    openBtn.style.display = running ? '' : 'none';
+    openBtn.style.display = st.installed && st.running ? '' : 'none';
   }
-  if (frameWrap && frame) {
-    frameWrap.style.display = running ? '' : 'none';
-    if (running && frame.getAttribute('src') !== url) frame.setAttribute('src', url);
+  _vpnShow('vpn-not-installed', false);
+  _vpnShow('vpn-setup-wrap', false);
+  _vpnShow('vpn-creds-panel', false);
+  _vpnShow('vpn-clients-panel', false);
+  status.className = 'notice notice-info'; status.style.marginBottom = '14px';
+
+  if (!st.installed) {
+    status.className = 'notice notice-warn';
+    status.innerHTML = '<strong>WG-Easy is not installed.</strong> Create it below (or in New app → Docker tab) and manage WireGuard clients right here.';
+    _vpnShow('vpn-not-installed', true);
+    return;
+  }
+  if (!st.running) {
+    status.className = 'notice notice-warn';
+    status.innerHTML = `<strong>WG-Easy is ${esc(st.status || 'stopped')}</strong> — start the “${esc(st.display_name || st.app_name)}” app on the Apps page, then Refresh.`;
+    return;
+  }
+  if (!st.authenticated) {
+    status.className = 'notice notice-warn';
+    status.innerHTML = st.has_credentials
+      ? '<strong>Saved WG-Easy credentials were rejected.</strong> Re-enter the admin username/password below (API access requires WG-Easy 2FA to be disabled).'
+      : '<strong>WG-Easy is running but not connected.</strong> If this is a fresh install, complete the setup wizard below first (create your admin user there), then save those credentials here — after that, clients are managed natively on this page.';
+    const frame = $('vpn-frame');
+    if (frame && frame.getAttribute('src') !== url) frame.setAttribute('src', url);
+    _vpnShow('vpn-setup-wrap', true);
+    _vpnShow('vpn-creds-panel', true);
+    const hint = $('vpn-creds-hint');
+    if (hint) hint.textContent = st.has_credentials ? 'A credential set is saved but was rejected — saving again replaces it.' : 'Nothing saved yet.';
+    return;
+  }
+  status.innerHTML = `<strong>Connected to WG-Easy</strong> (app “${esc(st.display_name || st.app_name)}”, port ${esc(st.port)}) — clients below are managed natively; WireGuard listens on UDP 51820.`;
+  _vpnShow('vpn-clients-panel', true);
+  loadVpnClients();
+}
+
+async function saveVpnCredentials() {
+  const username = $('vpn-username').value.trim();
+  const password = $('vpn-password').value;
+  if (!username || !password) { toast('Enter username and password', 'error'); return; }
+  try {
+    await api('/api/vpn/credentials', { method: 'POST', body: JSON.stringify({ username, password }) });
+    $('vpn-password').value = '';
+    toast('Connected to WG-Easy', 'success');
+    loadVPN();
+  } catch (e) { toast('Connect failed: ' + e.message, 'error'); }
+}
+
+async function clearVpnCredentials() {
+  try {
+    await api('/api/vpn/credentials', { method: 'DELETE', body: '{}' });
+    $('vpn-username').value = ''; $('vpn-password').value = '';
+    toast('Saved WG-Easy credentials forgotten', 'success');
+    loadVPN();
+  } catch (e) { toast('Failed: ' + e.message, 'error'); }
+}
+
+function vpnClientCard(c) {
+  const icon = (c.name || 'C').slice(0, 1).toUpperCase();
+  const when = c.latestHandshakeAt ? new Date(c.latestHandshakeAt).toLocaleString() : 'never';
+  return `
+    <div class="app-card">
+      <div class="app-card-top">
+        <div class="app-card-title">
+          <div class="app-icon">${esc(icon)}</div>
+          <div>
+            <h4>${esc(c.name || '-')}</h4>
+            <div class="app-meta mono" style="font-size:11px">${esc(c.ipv4Address || '-')}</div>
+          </div>
+        </div>
+        <span class="badge ${c.enabled ? 'badge-green' : 'badge-gray'}">${c.enabled ? 'Enabled' : 'Disabled'}</span>
+      </div>
+      <div class="app-card-desc">Endpoint: ${esc(c.endpoint || 'not connected')}<br/>Last handshake: ${esc(when)}</div>
+      <div class="app-card-info">
+        <span>↓ <span class="mono">${esc(fmtBytes(c.transferRx || 0))}</span></span>
+        <span>↑ <span class="mono">${esc(fmtBytes(c.transferTx || 0))}</span></span>
+        ${c.ipv6Address ? `<span class="mono" style="font-size:11px">${esc(c.ipv6Address)}</span>` : ''}
+      </div>
+      <div class="app-card-actions">
+        <button class="btn btn-small btn-secondary" onclick="downloadVpnConfig(${c.id}, '${esc(c.name || 'client')}')">Download config</button>
+        <button class="btn btn-small btn-ghost" onclick="showVpnQr(${c.id}, '${esc(c.name || 'client')}')">QR code</button>
+        <button class="btn btn-small btn-ghost" onclick="toggleVpnClient(${c.id}, ${!c.enabled})">${c.enabled ? 'Disable' : 'Enable'}</button>
+        <button class="btn btn-small btn-danger" onclick="deleteVpnClient(${c.id}, '${esc(c.name || 'client')}')">Delete</button>
+      </div>
+    </div>`;
+}
+
+async function loadVpnClients() {
+  const grid = $('vpn-clients-grid');
+  try {
+    const d = await api('/api/vpn/clients');
+    const clients = d.clients || [];
+    $('vpn-clients-sub').textContent = `${clients.filter(c => c.enabled).length} enabled · ${clients.length} total`;
+    grid.innerHTML = clients.length ? clients.map(vpnClientCard).join('') : `
+      <div class="empty-state">
+        <div class="empty-icon">🔒</div>
+        <h3>No WireGuard clients yet</h3>
+        <p class="muted">Create one above, then download its config or scan its QR code on your device.</p>
+      </div>`;
+  } catch (e) {
+    grid.innerHTML = `<div class="empty-state"><h3>Could not load clients</h3><p class="muted">${esc(e.message)}</p></div>`;
   }
 }
 
-async function createWgApp() {
-  if (!confirm('Create and start the WG-Easy VPN app now?\n\nWeb panel on port 51821, WireGuard on UDP 51820. You will complete the WG-Easy setup wizard in the panel that appears here.')) return;
+async function createVpnClient() {
+  const name = $('vpn-new-client').value.trim();
+  if (!name) { toast('Enter a client name', 'error'); return; }
   try {
-    await api('/api/apps', { method: 'POST', body: JSON.stringify({ name: 'wg-easy', kind: 'docker', template: 'wg-easy', port: 51821 }) });
-    await api('/api/apps/wg-easy/action', { method: 'POST', body: JSON.stringify({ action: 'up' }) });
-    toast('WG-Easy created and starting — complete the setup wizard', 'success');
+    await api('/api/vpn/clients', { method: 'POST', body: JSON.stringify({ name }) });
+    $('vpn-new-client').value = '';
+    toast('Client created: ' + name, 'success');
+    loadVpnClients();
+  } catch (e) { toast('Create failed: ' + e.message, 'error'); }
+}
+
+async function toggleVpnClient(id, enabled) {
+  try {
+    await api(`/api/vpn/clients/${id}/enabled`, { method: 'POST', body: JSON.stringify({ enabled }) });
+    loadVpnClients();
+  } catch (e) { toast('Failed: ' + e.message, 'error'); }
+}
+
+async function deleteVpnClient(id, name) {
+  if (!confirm(`Delete WireGuard client "${name}"? Its config/keys will stop working.`)) return;
+  try {
+    await api(`/api/vpn/clients/${id}`, { method: 'DELETE', body: '{}' });
+    toast('Client deleted', 'success');
+    loadVpnClients();
+  } catch (e) { toast('Delete failed: ' + e.message, 'error'); }
+}
+
+async function _vpnBlob(path) {
+  const res = await fetch(path, { headers: state.token ? { 'Authorization': 'Bearer ' + state.token } : {} });
+  if (!res.ok) throw new Error('Request failed (' + res.status + ')');
+  return await res.blob();
+}
+
+async function downloadVpnConfig(id, name) {
+  try {
+    const blob = await _vpnBlob(`/api/vpn/clients/${id}/configuration`);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = String(name || 'wg-client').replace(/[^a-zA-Z0-9_-]+/g, '-') + '.conf';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  } catch (e) { toast('Download failed: ' + e.message, 'error'); }
+}
+
+async function showVpnQr(id, name) {
+  try {
+    const blob = await _vpnBlob(`/api/vpn/clients/${id}/qrcode.svg`);
+    const url = URL.createObjectURL(blob);
+    showModal(`QR code: ${name}`, `<div style="text-align:center"><img src="${url}" alt="WireGuard QR code for ${esc(name)}" style="width:min(300px,100%);background:#fff;border-radius:4px" /><div class="field-hint">Scan with your WireGuard app to import this client.</div></div>`,
+      `<button class="btn btn-primary" onclick="hideModal(true)">Done</button>`);
+  } catch (e) { toast('QR code failed: ' + e.message, 'error'); }
+}
+
+async function createWgApp() {
+  if (!confirm('Create and start the WG-Easy VPN app now?\n\nWeb panel on port 51821, WireGuard on UDP 51820. You will complete the WG-Easy setup wizard on this page, then connect it here to manage clients natively.')) return;
+  try {
+    const existing = (await api('/api/apps')).apps.find(a => a.template === 'wg-easy');
+    if (!existing) {
+      await api('/api/apps', { method: 'POST', body: JSON.stringify({ name: 'wg-easy', kind: 'docker', template: 'wg-easy', port: 51821 }) });
+    }
+    await api(`/api/apps/${encodeURIComponent((existing && existing.name) || 'wg-easy')}/action`, { method: 'POST', body: JSON.stringify({ action: 'up' }) });
+    toast('WG-Easy created and starting', 'success');
     setTimeout(loadVPN, 4000);
   } catch (e) { toast('Failed to create WG-Easy: ' + e.message, 'error'); }
 }
