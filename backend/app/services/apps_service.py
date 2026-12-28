@@ -784,6 +784,23 @@ CMD ["npm", "start"]
       - net.ipv6.conf.all.forwarding=1
       - net.ipv6.conf.default.forwarding=1
     restart: unless-stopped
+    networks:
+      wg:
+        ipv4_address: 10.42.42.42
+        ipv6_address: fdcc:ad94:bacf:61a4::2a
+    # Official wg-easy network: IPv6-enabled bridge. WITHOUT this the
+    # container has no IPv6 upstream route and client IPv6 traffic
+    # (AllowedIPs ::/0 in every client config) is silently dropped —
+    # phones then show "connected, no internet" while IPv4 works.
+networks:
+  wg:
+    driver: bridge
+    enable_ipv6: true
+    ipam:
+      driver: default
+      config:
+        - subnet: 10.42.42.0/24
+        - subnet: fdcc:ad94:bacf:61a4::/64
 """
         return compose, files
 

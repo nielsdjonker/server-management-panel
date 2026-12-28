@@ -1858,10 +1858,15 @@ async function _vpnBlob(path) {
 async function downloadVpnConfig(id, name) {
   try {
     const blob = await _vpnBlob(`/api/vpn/clients/${id}/configuration`);
+    let fname = String(name || 'wg-client').trim().replace(/\.conf$/i, '').replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+    if (!fname) fname = 'wg-client';
+    fname += '.conf';
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = String(name || 'wg-client').replace(/[^a-zA-Z0-9_-]+/g, '-') + '.conf';
+    a.download = fname;
+    document.body.appendChild(a);
     a.click();
+    a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   } catch (e) { toast('Download failed: ' + e.message, 'error'); }
 }

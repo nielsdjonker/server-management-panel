@@ -87,8 +87,18 @@ def set_enabled(client_id: int, body: EnabledIn, user=Depends(get_current_user))
 @router.get("/clients/{client_id}/configuration")
 def client_configuration(client_id: int, user=Depends(get_current_user)):
     data = _handle(lambda: wg_service.client_configuration(client_id))
+    import re as _re
+    slug = ""
+    try:
+        for c in wg_service.list_clients():
+            if int(c.get("id") or 0) == client_id:
+                slug = _re.sub(r"[^A-Za-z0-9_-]+", "-", str(c.get("name") or "")).strip("-")
+                break
+    except Exception:
+        slug = ""
+    fname = f"{slug}.conf" if slug else f"wg-client-{client_id}.conf"
     return Response(content=data, media_type="text/plain",
-                    headers={"Content-Disposition": f'attachment; filename="wg-client-{client_id}.conf"'})
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
 
 @router.get("/clients/{client_id}/qrcode.svg")
