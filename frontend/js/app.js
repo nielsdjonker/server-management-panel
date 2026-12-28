@@ -1700,7 +1700,7 @@ async function loadVPN() {
     openBtn.style.display = st.installed && st.running ? '' : 'none';
   }
   _vpnShow('vpn-not-installed', false);
-  _vpnShow('vpn-setup-wrap', false);
+  _vpnShow('vpn-setup-panel', false);
   _vpnShow('vpn-creds-panel', false);
   _vpnShow('vpn-clients-panel', false);
   status.className = 'notice notice-info'; status.style.marginBottom = '14px';
@@ -1718,12 +1718,16 @@ async function loadVPN() {
   }
   if (!st.authenticated) {
     status.className = 'notice notice-warn';
+    if (st.setup_pending) {
+      status.innerHTML = '<strong>WG-Easy setup not finished yet.</strong> Create the admin user below — no embedded page needed, and it works behind any reverse proxy.';
+      _vpnShow('vpn-setup-panel', true);
+      const hostEl = $('vpn-setup-host');
+      if (hostEl && !hostEl.value.trim()) hostEl.value = st.lan_host || location.hostname;
+      return;
+    }
     status.innerHTML = st.has_credentials
       ? '<strong>Saved WG-Easy credentials were rejected.</strong> Re-enter the admin username/password below (API access requires WG-Easy 2FA to be disabled).'
-      : '<strong>WG-Easy is running but not connected.</strong> If this is a fresh install, complete the setup wizard below first (create your admin user there), then save those credentials here — after that, clients are managed natively on this page.';
-    const frame = $('vpn-frame');
-    if (frame && frame.getAttribute('src') !== url) frame.setAttribute('src', url);
-    _vpnShow('vpn-setup-wrap', true);
+      : '<strong>WG-Easy is running but not connected.</strong> Save its admin credentials below to manage clients natively on this page — no embedded WG-Easy page is loaded anymore.';
     _vpnShow('vpn-creds-panel', true);
     const hint = $('vpn-creds-hint');
     if (hint) hint.textContent = st.has_credentials ? 'A credential set is saved but was rejected — saving again replaces it.' : 'Nothing saved yet.';
@@ -1732,6 +1736,22 @@ async function loadVPN() {
   status.innerHTML = `<strong>Connected to WG-Easy</strong> (app “${esc(st.display_name || st.app_name)}”, port ${esc(st.port)}) — clients below are managed natively; WireGuard listens on UDP 51820.`;
   _vpnShow('vpn-clients-panel', true);
   loadVpnClients();
+}
+
+async function submitVpnSetup() {
+  const username = $('vpn-setup-username').value.trim();
+  const password = $('vpn-setup-password').value;
+  const confirm = $('vpn-setup-password2').value;
+  const host = $('vpn-setup-host').value.trim();
+  if (!username || !password) { toast('Enter username and password', 'error'); return; }
+  if (password !== confirm) { toast('Passwords do not match', 'error'); return; }
+  if (!host) { toast('Endpoint host is required (the IP/domain clients use to reach this server)', 'error'); return; }
+  try {
+    await api('/api/vpn/setup', { method: 'POST', body: JSON.stringify({ username, password, confirm_password: confirm, host, port: 51820 }) });
+    $('vpn-setup-password').value = ''; $('vpn-setup-password2').value = '';
+    toast('WG-Easy setup finished and connected', 'success');
+    loadVPN();
+  } catch (e) { toast('Setup failed: ' + e.message, 'error'); }
 }
 
 async function saveVpnCredentials() {

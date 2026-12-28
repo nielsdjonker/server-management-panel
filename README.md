@@ -340,8 +340,11 @@ manages WG-Easy clients **natively in the panel's own interface**
 codes) by talking to WG-Easy's local API with Basic Auth — save the
 WG-Easy admin credentials once on that page (stored mode-600 in
 `data/wg_credentials.json`; API access requires WG-Easy 2FA disabled).
-The WG-Easy web UI itself is only embedded for the first-run setup
-wizard, and an *Open WG-Easy panel* button remains in the page header.
+The first-run setup wizard is also completed natively in this panel
+(no embedded WG-Easy page anywhere — that avoids mixed-content/black
+frames when the panel itself is served over HTTPS through a reverse
+proxy on another machine), and an *Open WG-Easy panel* button remains
+in the page header as a fallback.
 Clients connect on **UDP 51820**; the web UI is on the app's port
 (51821 by default) — forward UDP 51820 on your router for outside
 access. Fresh installs can also opt in during installation

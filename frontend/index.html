@@ -479,13 +479,24 @@
               </div>
             </div>
 
-            <div class="panel" id="vpn-setup-wrap" style="display:none">
+            <div class="panel" id="vpn-setup-panel" style="display:none">
               <div class="panel-header"><div>
                 <h3>First-time setup</h3>
-                <p class="muted">Complete the WG-Easy setup wizard below (create your admin user), then save those credentials here so this page can manage clients natively.</p>
+                <p class="muted">WG-Easy hasn't been set up yet. Create its admin user here — this runs the same setup wizard steps natively (no embedded page), then connects this panel automatically.</p>
               </div></div>
-              <div class="panel-body" style="padding:12px">
-                <iframe id="vpn-frame" title="WG-Easy setup wizard" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads" style="width:100%;height:calc(100dvh - 430px);min-height:420px;border:1px solid var(--border);border-radius:4px;background:#111;display:block"></iframe>
+              <div class="panel-body">
+                <div class="form-row">
+                  <label class="field"><span>Admin username</span><input type="text" id="vpn-setup-username" autocomplete="off" placeholder="admin" /></label>
+                  <label class="field"><span>Endpoint host (IP/domain clients connect to)</span><input type="text" id="vpn-setup-host" /></label>
+                </div>
+                <div class="form-row">
+                  <label class="field"><span>Password</span><input type="password" id="vpn-setup-password" autocomplete="new-password" /></label>
+                  <label class="field"><span>Confirm password</span><input type="password" id="vpn-setup-password2" autocomplete="new-password" /></label>
+                </div>
+                <div class="row-actions">
+                  <button class="btn btn-primary" onclick="submitVpnSetup()">Create admin &amp; finish setup</button>
+                </div>
+                <div class="field-hint" style="margin-top:8px">WireGuard listens on UDP 51820 (set as the client endpoint port automatically).</div>
               </div>
             </div>
 
@@ -495,7 +506,7 @@
               <div class="panel-body">
                 <div class="form-row">
                   <label class="field"><span>WG-Easy username</span><input type="text" id="vpn-username" autocomplete="off" /></label>
-                  <label class="field"><span>WG-Easy password</span><input type="password" id="vpn-password" autocomplete="new-password" placeholder="Leave blank to keep saved password" /></label>
+                  <label class="field"><span>WG-Easy password</span><input type="password" id="vpn-password" autocomplete="new-password" placeholder="WG-Easy admin password" /></label>
                 </div>
                 <div class="row-actions">
                   <button class="btn btn-primary" onclick="saveVpnCredentials()">Save &amp; connect</button>
@@ -853,6 +864,6 @@
     <div id="toast-container" class="toast-container"></div>
   </div>
 
-  <script src="/static/js/app.js?v=50"></script>
+  <script src="/static/js/app.js?v=51"></script>
 </body>
 </html>

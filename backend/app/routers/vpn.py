@@ -50,6 +50,20 @@ def clear_credentials(user=Depends(get_current_user)):
     return {"ok": True}
 
 
+class SetupIn(BaseModel):
+    username: str
+    password: str
+    confirm_password: Optional[str] = None
+    host: str = ""
+    port: int = 51820
+
+
+@router.post("/setup")
+def setup_admin(body: SetupIn, user=Depends(get_current_user)):
+    return _handle(lambda: {"status": wg_service.setup_create_admin(
+        body.username, body.password, body.confirm_password, body.host, body.port)})
+
+
 @router.get("/clients")
 def list_clients(user=Depends(get_current_user)):
     return _handle(lambda: {"clients": wg_service.list_clients()})

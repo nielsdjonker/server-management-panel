@@ -85,7 +85,7 @@ def _request(app, method: str, path: str, body=None, raw: bool = False, timeout:
 def get_status() -> Dict[str, Any]:
     app = _find_wg_app()
     if not app:
-        return {"installed": False, "running": False, "has_credentials": False, "authenticated": False}
+        return {"installed": False, "running": False, "setup_pending": False, "lan_host": _lan_host(), "has_credentials": False, "authenticated": False}
     running = app.get("status") == "running"
     has_creds = _creds() is not None
     authenticated = False
@@ -95,8 +95,11 @@ def get_status() -> Dict[str, Any]:
             authenticated = True
         except Exception:
             authenticated = False
+    setup_pending = _setup_pending(app) if running and not _creds() else False
     return {
         "installed": True,
+        "setup_pending": setup_pending,
+        "lan_host": _lan_host(),
         "running": running,
         "app_name": app.get("name"),
         "display_name": app.get("display_name") or app.get("name"),
@@ -182,3 +185,81 @@ def client_qrcode_svg(client_id: int) -> bytes:
     app = _require_app()
     payload, _ct = _request(app, "GET", f"/api/client/{int(client_id)}/qrcode.svg", raw=True)
     return payload
+
+
+def _raw_request(app, method: str, path: str, body=None, timeout: int = 20):
+    """Unauthenticated JSON request (used only for the setup wizard APIs)."""
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(_base_url(app) + path, data=data, method=method)
+    req.add_header("Accept", "application/json")
+    if data:
+        req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            text = resp.read().decode("utf-8", "replace")
+            return json.loads(text) if text.strip() else {}
+    except urllib.error.HTTPError as e:
+        snippet = ""
+        try:
+            snippet = e.read().decode("utf-8", "replace")[:300]
+        except Exception:
+            pass
+        raise RuntimeError(f"WG-Easy API {method} {path} failed ({e.code}): {snippet}")
+    except Exception as e:
+        raise RuntimeError(f"WG-Easy API {method} {path} failed: {e}")
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _setup_pending(app) -> bool:
+    """True while WG-Easy's first-run wizard is still served at /setup/1.
+
+    After setup completes, /setup/1 redirects (302) to /login instead.
+    """
+    try:
+        opener = urllib.request.build_opener(_NoRedirect)
+        req = urllib.request.Request(_base_url(app) + "/setup/1")
+        with opener.open(req, timeout=10) as resp:
+            return resp.status == 200
+    except urllib.error.HTTPError as e:
+        return e.code == 200
+    except Exception:
+        return False
+
+
+def _lan_host() -> str:
+    try:
+        import socket as _socket
+        s = _socket.socket(_socket.AF_INET, _socket.SOCK_DGRAM)
+        try:
+            s.connect(("1.1.1.1", 80))
+            return s.getsockname()[0]
+        finally:
+            s.close()
+    except Exception:
+        return ""
+
+
+def setup_create_admin(username: str, password: str, confirm_password: str, host: str, port: int = 51820) -> Dict[str, Any]:
+    """Complete WG-Easy's first-run setup natively (wizard steps 2 + 4),
+    then save + verify the same credentials for API management."""
+    username = (username or "").strip()
+    if not username or not password:
+        raise ValueError("Username and password are required")
+    if confirm_password is not None and password != confirm_password:
+        raise ValueError("Passwords do not match")
+    host = (host or "").strip() or _lan_host()
+    if not host:
+        raise ValueError("Endpoint host (server IP/domain clients connect to) is required")
+    try:
+        port = int(port)
+    except Exception:
+        raise ValueError("Port must be a number")
+    app = _require_app()
+    _raw_request(app, "POST", "/api/setup/2",
+                 {"username": username, "password": password, "confirmPassword": password})
+    _raw_request(app, "POST", "/api/setup/4", {"host": host, "port": port})
+    return save_credentials(username, password)
