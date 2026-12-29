@@ -2565,7 +2565,7 @@ async function renamePath(path, oldName) {
 }
 
 // ---------- Upload popup (chunked, for big files) ----------
-const UPLOAD_CHUNK_SIZE = 2 * 1024 * 1024; // 2 MB chunks
+const UPLOAD_CHUNK_SIZE = 256 * 1024; // 256 KB chunks: small enough for restrictive reverse proxies (body-size limits) in front of the panel
 let _uploadFiles = [];
 let _uploadCancelled = false;
 let _activeXhr = null;
@@ -2576,7 +2576,7 @@ function openUploadModal() {
   _uploadCancelled = false;
   showModal('Upload files', `
     <p class="muted" style="margin-top:0">Uploading to: <code id="upload-dest">${esc(currentPath || '/')}</code></p>
-    <div id="upload-dropzone" style="border:2px dashed var(--border); border-radius:12px; padding:28px 18px; text-align:center; cursor:pointer; background:#0d131b;">
+    <div id="upload-dropzone" style="border:2px dashed var(--border); padding:28px 18px; text-align:center; cursor:pointer; background:var(--input);border-radius:var(--radius);">
       <div style="font-size:28px; margin-bottom:6px;">⬆</div>
       <div style="font-weight:600">Drag &amp; drop files here</div>
       <div class="muted" style="font-size:12px; margin-top:4px">or click to browse — big files are uploaded in chunks with progress</div>
@@ -2621,7 +2621,7 @@ function renderUploadList() {
   list.innerHTML = '';
   _uploadFiles.forEach((item, idx) => {
     const row = document.createElement('div');
-    row.style.cssText = 'border:1px solid var(--border-soft); border-radius:10px; padding:12px 14px; background:#0d131b;';
+    row.style.cssText = 'border:1px solid var(--border-soft); border-radius:10px; padding:12px 14px; background:var(--input);border-radius:var(--radius);';
     const pct = item.file.size ? Math.min(100, Math.round((item.sent / item.file.size) * 100)) : 0;
     row.innerHTML = `
       <div style="display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap;">
@@ -2673,7 +2673,7 @@ function uploadChunkXHR(uploadId, index, blob, onProgress) {
       if (xhr.status >= 200 && xhr.status < 300) resolve();
       else {
         let msg = 'Chunk upload failed (' + xhr.status + ')';
-        try { const d = JSON.parse(xhr.responseText); if (d.detail) msg = d.detail; } catch {}
+        try { const d = JSON.parse(xhr.responseText); if (d.detail) msg += ': ' + d.detail; else if (xhr.responseText) msg += ': ' + xhr.responseText.slice(0, 160); } catch { if (xhr.responseText) msg += ': ' + xhr.responseText.slice(0, 160); }
         reject(new Error(msg));
       }
     });
