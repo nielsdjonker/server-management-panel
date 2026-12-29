@@ -1220,6 +1220,15 @@ async function dockerPrune() {
   } catch (e) { toast('Prune failed: ' + e.message, 'error'); }
 }
 
+function openFilesAt(path) {
+  currentPath = path;
+  state.currentPath = path;
+  saveUiState({ page: 'files', filesPath: path });
+  navigate('files');
+  // initFiles() was triggered by navigate(); make sure we land on the exact folder
+  setTimeout(() => loadFiles(path), 60);
+}
+
 async function openEditContainer(name) {
   let s = null;
   try {
