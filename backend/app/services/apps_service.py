@@ -284,7 +284,10 @@ def _render_template(name: str, template: str, port: int, spec: Dict[str, Any]):
         return compose, files
 
     if template == "python-flask":
-        files["app/app.py"] = f"""from flask import Flask, jsonify
+        # Standard Python layout: app/server.py is the entrypoint
+        # (`python server.py`, binds 0.0.0.0:8000). Users replace it with
+        # their own app or pick another .py via Manage -> Python entrypoint.
+        files["app/server.py"] = f"""from flask import Flask, jsonify
 
 app = Flask(__name__)
 
@@ -296,7 +299,7 @@ def home():
     </head><body><div class="box">
     <h1>{name}</h1>
     <p>Your Python (Flask) app is running inside Docker.</p>
-    <p>Edit <code>app/app.py</code> and restart the app from the panel.</p>
+    <p>Replace <code>server.py</code> with your own code (it must listen on <code>0.0.0.0:8000</code>), add dependencies to <code>requirements.txt</code>, then restart from Manage.</p>
     <p><a href="/api/health" style="color:#7dd3fc">Health check</a></p>
     </div></body></html>
     '''
@@ -309,13 +312,14 @@ if __name__ == '__main__':
     app.run(host='0.0.0.0', port=8000)
 """
         files["app/requirements.txt"] = "flask==3.0.3\ngunicorn==22.0.0\n"
+        files["README.txt"] = "Python web app.\n\nStandard entrypoint: server.py (started with `python server.py`, must bind 0.0.0.0:8000). Replace app/server.py with your own Flask (or plain http.server) app, list dependencies in app/requirements.txt, then restart the app (Manage popup). To run a different .py file instead, set it under Manage -> Python entrypoint. Upload/unzip your project files into the app/ folder (Files page or Manage -> Open in Files).\n"
         files["Dockerfile"] = """FROM python:3.12-slim
 WORKDIR /app
 COPY app/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app/ .
 EXPOSE 8000
-CMD ["gunicorn", "-b", "0.0.0.0:8000", "app:app"]
+CMD ["python", "server.py"]
 """
         compose = f"""services:
   web:
@@ -1230,7 +1234,7 @@ def get_logs(name: str, tail: int = 200):
 def list_templates():
     return [
         {"id": "static-html", "kind": "website", "name": "Static HTML (Nginx)", "description": "Simple static website served by Nginx. Great for a home page or landing page."},
-        {"id": "python-flask", "kind": "website", "name": "Python (Flask)", "description": "Python web app with Flask + Gunicorn. Edit app.py and restart."},
+        {"id": "python-flask", "kind": "website", "name": "Python (Flask)", "description": "Python web app: replace server.py with your own Flask app (bind 0.0.0.0:8000), deps in requirements.txt."},
         {"id": "node-express", "kind": "website", "name": "Node.js (Express)", "description": "Node.js web app with Express. Edit server.js and restart."},
         {"id": "samba-fileserver", "kind": "docker", "name": "File Server (Samba/SMB)", "description": "Network file share (SMB) for your home network. Stores files in ./data."},
         {"id": "valheim", "kind": "game", "name": "Valheim", "description": "Valheim dedicated server. Configure name/password in compose."},

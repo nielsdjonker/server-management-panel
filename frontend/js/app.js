@@ -703,6 +703,14 @@ async function openAppDetails(name) {
         </div>
         <div class="field-hint">Only changes how this tile is labelled/filtered on the Apps page (plain Docker containers are always “Docker”).</div>
       </div>
+      <div class="field" id="app-entrypoint-field" style="display:none">
+        <span>Python entrypoint (custom .py)</span>
+        <div style="display:flex; gap:8px; align-items:flex-start;">
+          <input type="text" id="app-entrypoint" placeholder="server.py" style="flex:1" />
+          <button type="button" class="btn btn-secondary" onclick="saveAppEntrypoint('${esc(name)}', '${esc(app.dir)}')">Save &amp; restart</button>
+        </div>
+        <div class="field-hint">File inside the app/ folder that the container runs with <code>python &lt;file&gt;</code> (e.g. your uploaded <code>server.py</code>). It must listen on 0.0.0.0:8000. Upload/unzip it into app/ via Open in Files first.</div>
+      </div>
       <div class="field">
         <span>App directory</span>
         <input type="text" value="${esc(app.dir)}" readonly />
@@ -732,9 +740,48 @@ async function openAppDetails(name) {
       <button class="btn btn-secondary" onclick="saveCompose('${esc(name)}')">Save compose</button>
       <button class="btn btn-primary" onclick="saveAndRestartApp('${esc(name)}')">Save & restart</button>
     `, true);
+    fillAppEntrypoint(app);
   } catch (e) {
     toast('Failed to load app: ' + e.message, 'error');
   }
+}
+
+async function fillAppEntrypoint(app) {
+  try {
+    const df = await api('/api/files/read?path=' + encodeURIComponent(app.dir + '/Dockerfile'));
+    const field = $('app-entrypoint-field');
+    if (!field || !df || df.error) return;
+    field.style.display = '';
+    const content = df.content || '';
+    const m = content.match(/CMD[^\n]*python["',\s]+([A-Za-z0-9_.\/-]+\.py)/);
+    let entry = m ? m[1] : '';
+    if (!entry) {
+      const paths = (app.files || []).map(f => f.path || '');
+      if (paths.includes('app/server.py')) entry = 'server.py';
+      else if (paths.includes('server.py')) entry = 'server.py';
+      else if (paths.includes('app/app.py')) entry = 'app.py';
+      else entry = 'server.py';
+    }
+    const inp = $('app-entrypoint');
+    if (inp) inp.value = entry;
+  } catch (e) { /* no readable Dockerfile - leave section hidden */ }
+}
+
+async function saveAppEntrypoint(name, dir) {
+  const raw = ($('app-entrypoint') || {}).value || '';
+  let file = raw.trim().replace(/^\/+/, '').replace(/^app\//, '');
+  if (!/^[A-Za-z0-9_.\/-]+\.py$/.test(file)) { toast('Entrypoint must be a .py file inside app/, e.g. server.py', 'error'); return; }
+  try {
+    const df = await api('/api/files/read?path=' + encodeURIComponent(dir + '/Dockerfile'));
+    let content = df.content || '';
+    const cmdLine = `CMD ["python", "${file}"]`;
+    if (/^\s*CMD.*$/m.test(content)) content = content.replace(/^\s*CMD.*$/m, cmdLine);
+    else content = content.replace(/\s*$/, '') + '\n' + cmdLine + '\n';
+    await api('/api/files/write', { method: 'POST', body: JSON.stringify({ path: dir + '/Dockerfile', content }) });
+    toast('Entrypoint set to ' + file + ' — rebuilding…', 'success');
+    await appAction(name, 'up');
+    hideModal(true);
+  } catch (e) { toast('Failed: ' + e.message, 'error'); }
 }
 
 async function saveAppKind(name) {
