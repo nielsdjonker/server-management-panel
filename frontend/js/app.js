@@ -709,7 +709,7 @@ async function openAppDetails(name) {
           <input type="text" id="app-entrypoint" placeholder="server.py" style="flex:1" />
           <button type="button" class="btn btn-secondary" onclick="saveAppEntrypoint('${esc(name)}', '${esc(app.dir)}')">Save &amp; restart</button>
         </div>
-        <div class="field-hint">File inside the app/ folder that the container runs with <code>python &lt;file&gt;</code> (e.g. your uploaded <code>server.py</code>). It must listen on 0.0.0.0:8000. Upload/unzip it into app/ via Open in Files first.</div>
+        <div class="field-hint">File inside the app/ folder that the container runs with <code>python &lt;file&gt;</code> — subfolders work too, e.g. <code>fortnite_clone/server.py</code> (leading / and app/ are optional). It runs from its own folder and must listen on 0.0.0.0:8000. Upload/unzip it into app/ via Open in Files first.</div>
       </div>
       <div class="field">
         <span>App directory</span>
@@ -753,8 +753,9 @@ async function fillAppEntrypoint(app) {
     if (!field || !df || df.error) return;
     field.style.display = '';
     const content = df.content || '';
+    const mShell = content.match(/CMD\s+cd\s+([A-Za-z0-9_.\/-]+)\s*&&\s*python["',\s]+([A-Za-z0-9_./-]+\.py)/);
     const m = content.match(/CMD[^\n]*python["',\s]+([A-Za-z0-9_.\/-]+\.py)/);
-    let entry = m ? m[1] : '';
+    let entry = mShell ? (mShell[1].replace(/^\.\//, '') + '/' + mShell[2].split('/').pop()) : (m ? m[1] : '');
     if (!entry) {
       const paths = (app.files || []).map(f => f.path || '');
       if (paths.includes('app/server.py')) entry = 'server.py';
@@ -769,12 +770,26 @@ async function fillAppEntrypoint(app) {
 
 async function saveAppEntrypoint(name, dir) {
   const raw = ($('app-entrypoint') || {}).value || '';
-  let file = raw.trim().replace(/^\/+/, '').replace(/^app\//, '');
-  if (!/^[A-Za-z0-9_.\/-]+\.py$/.test(file)) { toast('Entrypoint must be a .py file inside app/, e.g. server.py', 'error'); return; }
+  let file = raw.trim().replace(/^\/+/, '').replace(/^\.\//, '').replace(/^app\//, '');
+  if (!/^[A-Za-z0-9_.\/-]+\.py$/.test(file) || file.split('/').includes('..')) {
+    toast('Entrypoint must be a .py path inside app/, e.g. server.py or fortnite_clone/server.py', 'error');
+    return;
+  }
+  try {
+    // Verify the file exists in the app folder before rebuilding.
+    const probe = await api('/api/files/read?path=' + encodeURIComponent(dir + '/app/' + file));
+    if (!probe || probe.error) throw new Error('not found');
+  } catch (e) {
+    toast(`Entrypoint file app/${file} not found — upload/unzip it into the app/ folder first (Open in Files).`, 'error');
+    return;
+  }
   try {
     const df = await api('/api/files/read?path=' + encodeURIComponent(dir + '/Dockerfile'));
     let content = df.content || '';
-    const cmdLine = `CMD ["python", "${file}"]`;
+    const slash = file.lastIndexOf('/');
+    const cmdLine = slash >= 0
+      ? `CMD cd ${file.slice(0, slash)} && python ${file.slice(slash + 1)}`
+      : `CMD ["python", "${file}"]`;
     if (/^\s*CMD.*$/m.test(content)) content = content.replace(/^\s*CMD.*$/m, cmdLine);
     else content = content.replace(/\s*$/, '') + '\n' + cmdLine + '\n';
     await api('/api/files/write', { method: 'POST', body: JSON.stringify({ path: dir + '/Dockerfile', content }) });
