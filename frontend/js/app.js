@@ -931,6 +931,10 @@ function renderCreateExtraFields() {
     html = `
       <label class="field"><span>Steam App ID</span><input type="text" id="new-app-steamid" placeholder="e.g. 896660" />
       <div class="field-hint">You will likely need to edit docker-compose.yml after creation to set the correct command/ports for your game.</div></label>`;
+  } else if (id === 'cloudflare-tunnel') {
+    html = `
+      <label class="field"><span>Cloudflare Tunnel token</span><input type="password" id="new-app-tunnel-token" placeholder="Paste connector token from Zero Trust -> Networks -> Tunnels" autocomplete="off" />
+      <div class="field-hint">Stored in this app's docker-compose.yml (edit it later via Manage). Routes/hostnames are configured in the Cloudflare dashboard.</div></label>`;
   } else if (id === 'rust') {
     html = `
       <label class="field"><span>RCON password (optional)</span><input type="text" id="new-app-rconpass" placeholder="Leave empty to auto-generate" />
@@ -989,6 +993,7 @@ async function submitCreateApp() {
   const steamid = $('new-app-steamid'); if (steamid) body.steam_appid = steamid.value.trim();
   const dbpass = $('new-app-dbpass'); if (dbpass) body.db_pass = dbpass.value.trim();
   const rconpass = $('new-app-rconpass'); if (rconpass) body.rcon_pass = rconpass.value.trim();
+  const tt = $('new-app-tunnel-token'); if (tt) body.tunnel_token = tt.value.trim();
   const share = $('new-app-share'); if (share) body.share_name = share.value.trim();
   const smbUser = $('new-app-smb-user'); if (smbUser) body.smb_user = smbUser.value.trim();
   const smbPass = $('new-app-smb-pass'); if (smbPass) body.smb_pass = smbPass.value.trim();

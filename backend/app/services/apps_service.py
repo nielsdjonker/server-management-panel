@@ -826,6 +826,22 @@ networks:
 """
         return compose, files
 
+    if template == "cloudflare-tunnel":
+        token = spec.get("tunnel_token") or "PASTE_YOUR_TUNNEL_TOKEN_HERE"
+        files["README.txt"] = "Cloudflare Tunnel connector (cloudflared).\nSetup: Cloudflare Zero Trust dashboard -> Networks -> Tunnels -> create/select your tunnel -> copy the connector token -> paste it as TUNNEL_TOKEN in docker-compose.yml (Manage popup -> Save & restart). Then add Public Hostname routes in Cloudflare (e.g. app.example.com -> http://host.docker.internal:8081 for a service on this server, or http://<server-LAN-IP>:<port>). No inbound ports need opening on your router.\n"
+        compose = f"""services:
+  app:
+    image: cloudflare/cloudflared:latest
+    container_name: app-{name}
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: "{token}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+"""
+        return compose, files
+
     if template == "traefik-proxy":
         files["README.txt"] = (
             "Traefik reverse proxy (managed by this panel).\n"
@@ -1233,6 +1249,7 @@ def list_templates():
         {"id": "syncthing", "kind": "website", "name": "Syncthing (file sync)", "description": "Peer-to-peer file sync between your devices; web UI on the app port, set a GUI password."},
         {"id": "adguard-home", "kind": "docker", "name": "AdGuard Home (DNS filtering)", "description": "Network-wide ad/tracker blocking DNS. Web UI on the app port; DNS published on host port 53 (tcp+udp)."},
         {"id": "watchtower", "kind": "docker", "name": "Watchtower (auto-updates)", "description": "Automatically updates running containers daily and cleans old images. No web UI."},
+        {"id": "cloudflare-tunnel", "kind": "docker", "name": "Cloudflare Tunnel", "description": "Publishes websites/services via a Cloudflare Tunnel without opening router ports. Paste your tunnel token (Zero Trust -> Networks -> Tunnels) when creating."},
         {"id": "wg-easy", "kind": "docker", "name": "WG-Easy (WireGuard VPN)", "description": "WireGuard VPN server with a web UI for clients/QR/configs (setup wizard on first visit). VPN on UDP 51820; web UI on the app port."},
         {"id": "satisfactory", "kind": "game", "name": "Satisfactory", "description": "Satisfactory dedicated server (wolveix image). ~8 GB first download; 8-16 GB RAM recommended."},
         {"id": "rust", "kind": "game", "name": "Rust", "description": "Rust dedicated server (didstopia image, installs on startup). RCON password generated into the compose file; game/query/RCON ports are app port/+1/+2."},

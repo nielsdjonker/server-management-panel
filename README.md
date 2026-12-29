@@ -138,7 +138,8 @@ One-click templates — each app gets its own folder under
   Crafty Controller (Minecraft server manager panel)
   generic SteamCMD
 - **Docker / infrastructure:** Traefik Proxy, Samba file server,
-  AdGuard Home (DNS), Watchtower (auto-updates), WG-Easy (WireGuard VPN)
+  AdGuard Home (DNS), Watchtower (auto-updates), WG-Easy (WireGuard VPN),
+  Cloudflare Tunnel (publish services via tunnel token, no open ports)
 - **Import compose:** paste a `docker-compose.yml`, upload a `.yml` from your
   device, or load one from a path on the server — validated, optionally
   auto-started. Published host port is detected automatically.

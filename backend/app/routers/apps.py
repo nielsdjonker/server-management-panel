@@ -21,6 +21,7 @@ class CreateApp(BaseModel):
     share_name: Optional[str] = None
     smb_user: Optional[str] = None
     smb_pass: Optional[str] = None
+    tunnel_token: Optional[str] = None
 
 
 class ComposeUpdate(BaseModel):
