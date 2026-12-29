@@ -1,4 +1,4 @@
-# Server Management Panel v1.0 (SMP)
+# Server Management Panel v1.1 (SMP)
 
 ![release](https://img.shields.io/github/v/release/nielsdjonker/server-management-panel) ![license](https://img.shields.io/github/license/nielsdjonker/server-management-panel)
 
@@ -80,7 +80,7 @@ install the Traefik proxy-manager app; base installs ship **without**
 it. Updates skip that question, and Traefik can be enabled at any time
 later from the panel's Settings page.
 
-Releases are tagged on GitHub (`v1.0`, …) — see *Versions & releases* below.
+Releases are tagged on GitHub (`v1.1`, …) — see *Versions & releases* below.
 
 **Fedora / RHEL-family notes:** the installer auto-detects the distro
 from `/etc/os-release`. On Fedora it uses `dnf` (packages as mapped in
