@@ -66,6 +66,9 @@
             </div>
           </div>
           <div class="topbar-right">
+            <button class="icon-btn" id="info-btn" onclick="showPageInfo()" title="Information about this page" aria-label="Page information">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+            </button>
             <select id="server-select" class="input-inline" style="width:auto;min-width:180px;padding:6px 10px;display:none;" onchange="onServerSwitch(this.value)" title="Server to manage (master mode)"></select>
             <div class="host-pill" id="host-pill">
               <span class="dot dot-ok"></span>
@@ -260,7 +263,7 @@
                       <span class="qa-text"><strong>Browse files</strong><small>Upload, edit, and organize</small></span>
                     </button>
                   </div>
-                  <div class="notice notice-info" id="setup-status-text" style="margin-top:14px">
+                  <div id="setup-status-text" class="muted" style="margin-top:12px; font-size:12px">
                     <strong>Setup status:</strong> checking Docker / libvirt…
                   </div>
                 </div>
@@ -455,7 +458,6 @@
                 </table>
               </div>
             </div>
-            <div class="notice notice-info" style="margin-top:14px">Point each domain's DNS at this server (or use split-DNS on your LAN). HTTPS certificates are issued by Traefik via Let's Encrypt + Cloudflare DNS-01 — set the ACME email, Cloudflare token and optional wildcard once on the <strong>Settings</strong> page. Targets are <code>host:port</code>: a VM's LAN IP (e.g. HAOS <code>192.168.2.55:8123</code>), <code>127.0.0.1:&lt;published container/host port&gt;</code>, or the panel itself. Host changes are written to Traefik's dynamic config and applied live (file watch) — no restart.</div>
           </section>
           <!-- VPN (WG-EASY) -->
           <section id="page-vpn" class="page">
@@ -531,8 +533,6 @@
                 <div id="vpn-clients-grid" class="cards-grid" style="margin-top:16px"></div>
               </div>
             </div>
-
-            <div class="notice notice-info">Clients connect on <strong>UDP 51820</strong> — forward that port on your router for access from outside your LAN, and set the endpoint accordingly in WG-Easy. Download a client's <code>.conf</code> or QR code from its tile to connect a device.</div>
           </section>
           <!-- FIREWALL -->
           <section id="page-firewall" class="page">
@@ -694,7 +694,6 @@
                   </div>
                   <div class="field-hint">Rotating invalidates previously issued tokens. The master stores it to call this server's API. Treat it like a password.</div>
                 </label>
-                <div class="notice notice-info">How to link a second server: (1) on the worker, open this page and generate a pairing token; (2) on the master, enable master mode and register the worker below with its URL + token; (3) pick it in the topbar selector. Terminal &amp; VM console stay local to the server whose panel you opened directly — everything else (dashboard, apps, Docker, VMs, Files, Firewall, Schedules) works through the master.</div>
               </div>
             </div>
 
@@ -864,6 +863,6 @@
     <div id="toast-container" class="toast-container"></div>
   </div>
 
-  <script src="/static/js/app.js?v=52"></script>
+  <script src="/static/js/app.js?v=54"></script>
 </body>
 </html>

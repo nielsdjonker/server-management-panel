@@ -245,6 +245,92 @@ const pageMeta = {
   settings: { title: 'Settings', sub: 'Panel port, Traefik HTTPS certificates — set once' },
 };
 
+const PAGE_INFO = {
+  dashboard: [
+    'Live host stats auto-refresh (the topbar status pill updates on every page too).',
+    'The 24h history chart is sampled every minute and kept for 25 hours.',
+    'Root Access (above) is a sudo-verified elevation for 15 minutes: root terminal + full-filesystem browsing in Files. It auto-expires.',
+    'The setup line under Quick actions checks Docker + libvirt availability live.',
+    'Your place is remembered: refreshing or reopening returns you to the same page and Files folder.',
+  ],
+  apps: [
+    'One merged tile list: template apps/games and plain Docker containers together — a template app\'s own containers aren\'t shown twice.',
+    'Filters: All / Websites / Game servers / Docker containers. Apps reassigned to type “Docker” show under Docker containers.',
+    'Manage popup: edit display name, description and type (Website/Game/Docker), compose file and app files.',
+    'New app also imports a compose file (Type → compose.yml: paste, upload, or load from a server path).',
+    'Game servers: connect to the server LAN IP plus the host port shown on the tile — not the internal container port.',
+    'Container ports are opened in UFW automatically when apps/containers start.',
+  ],
+  vms: [
+    'Network: NAT (private 192.168.122.x, unreachable inbound), Bridge (existing bridge like vmbr0 — VM gets a LAN IP), Macvtap direct LAN IP (free NICs only), Isolated (no LAN), or none.',
+    'Boot type: UEFI for GPT/EFI images (e.g. HAOS), BIOS for legacy/MBR installs.',
+    'Disk grow: shut the VM down first (offline resize); HAOS expands its data partition automatically on next boot.',
+    'Shutdown/Reboot prefer the QEMU guest agent (added automatically if missing); Force off is a hard power cut.',
+    'Templates: shut a VM down, then Template on its tile saves a full-copy template to clone from.',
+    'Delete removes the VM and its pool disks; your original ISO/image files are kept.',
+    'The console needs the VM running with VNC graphics.',
+  ],
+  proxy: [
+    'Point each domain\'s DNS at this server (or use split-DNS on your LAN).',
+    'HTTPS certificates are issued by Traefik via Let\'s Encrypt + Cloudflare DNS-01 — set the ACME email, token and optional wildcard once on the Settings page.',
+    'Targets are host:port: a VM\'s LAN IP, 127.0.0.1:<published container/host port>, or the panel itself.',
+    'Host changes apply live via Traefik\'s file watch — no restart.',
+    'Tick “Backend itself is HTTPS” for HTTPS-only backends (e.g. Crafty) with self-signed certs.',
+    'Strip X-Forwarded-For helps backends that reject forwarded headers (e.g. the HAOS landing page).',
+  ],
+  vpn: [
+    'Clients connect on UDP 51820 — forward that port on your router for access from outside your LAN, and set the endpoint accordingly in WG-Easy.',
+    'Download a client\'s .conf or scan its QR code from its tile to connect a device.',
+    'Save the WG-Easy admin credentials once (Connect form) — the panel then manages clients natively via its local API. API access is disabled while WG-Easy 2FA is on.',
+    'On a fresh WG-Easy the setup form above runs the same wizard steps natively.',
+  ],
+  files: [
+    'Roots come from PANEL_FILE_ROOTS (default /home,/srv,/var/www,/mnt, /tmp, your home, and container bind-mount sources).',
+    'Big uploads use the chunked uploader (drag & drop works); zip/unzip and move live in the ⋮ action menus.',
+    'With Root Access elevated (Dashboard), the whole filesystem (/) becomes browsable.',
+  ],
+  schedules: [
+    'Kinds: host reboot, containers, apps or VMs — by weekday checkboxes + time, enable/disable per schedule.',
+    'Runs server-side and survives reboots; each schedule fires once per scheduled day.',
+    'Run now executes immediately — handy for testing a schedule.',
+  ],
+  firewall: [
+    'Container ports are opened automatically when apps/containers start and re-synced on panel boot; this page is for manual host firewall rules.',
+    'Bridged/macvtap VMs bypass UFW by design — they sit directly on your LAN.',
+    'Enabling the firewall auto-allows SSH + the panel port first, so you can\'t lock yourself out from here.',
+  ],
+  servers: [
+    'Linking: (1) on the worker, generate a pairing token on this page; (2) on the master, enable master mode and register the worker (name, URL like http://192.168.2.105:8443, token); (3) pick it in the topbar selector.',
+    'Switching re-points the whole UI through the master\'s API proxy; workers keep working standalone.',
+    'Terminal & VM console are not proxied — open that server\'s own panel for those.',
+  ],
+  terminal: [
+    'Interactive web shell as the panel user; with Root Access elevated a separate root terminal is available.',
+    '“Open in new tab” gives a standalone terminal window.',
+  ],
+  settings: [
+    'Panel port: applying writes a systemd drop-in, opens UFW, and restarts the panel — roll back by setting the old port here again.',
+    'Updates: Check compares the latest GitHub release and origin/main commits; auto-update installs daily when the git tree is clean. If an update touches install.sh, you\'ll be prompted for the sudo password (banner).',
+    'Traefik certificates: Cloudflare DNS-01 works for LAN-only names and wildcards; restart the Traefik app after changing email/token/wildcard.',
+    'Systemd services are managed at the bottom of this page.',
+  ],
+};
+
+function showPageInfo() {
+  const page = state.page || 'dashboard';
+  const meta = pageMeta[page] || { title: page };
+  const items = PAGE_INFO[page] || ['No extra information for this page yet.'];
+  let extra = '';
+  if (page === 'dashboard') {
+    const ss = $('setup-status-text');
+    if (ss && ss.textContent.trim()) extra = `<p class="muted" style="margin-top:0">${esc(ss.textContent.trim())}</p>`;
+  }
+  showModal(`${esc(meta.title)} — information`, `
+    ${extra}
+    <ul style="margin:0; padding-left:18px; line-height:1.75">${items.map(i => `<li>${i}</li>`).join('')}</ul>
+  `, `<button class="btn btn-primary" onclick="hideModal(true)">Got it</button>`);
+}
+
 function navigate(page) {
   if (page === 'services') page = 'settings'; // Services moved into Settings (v0.1.12)
   if (page === 'docker') page = 'apps'; // Docker merged into Apps (v0.1.15)
