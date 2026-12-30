@@ -1322,11 +1322,10 @@ function customCard(c) {
       <div class="app-card-actions">
         <button class="btn btn-small btn-secondary" onclick="customAction('${esc(c.slug)}','up')">Start</button>
         <button class="btn btn-small btn-ghost" onclick="customAction('${esc(c.slug)}','restart')">Restart</button>
-        <button class="btn btn-small btn-secondary" onclick="customAction('${esc(c.slug)}','rebuild')" title="Rebuild the image and recreate containers (compose up -d --build)">Rebuild &amp; restart</button>
         <button class="btn btn-small btn-ghost" onclick="customAction('${esc(c.slug)}','down')">Stop</button>
         <button class="btn btn-small btn-ghost" onclick="showCustomLogs('${esc(c.slug)}')">Logs</button>
-        ${c.has_compose ? `<button class="btn btn-small btn-secondary" onclick="openCustomCompose('${esc(c.slug)}')">Edit compose</button>` : ''}
-        <button class="btn btn-small btn-ghost" onclick="openFilesAt(decodeURIComponent('${encArg(c.path)}'))">Files</button>
+        ${c.has_compose ? `<button class="btn btn-small btn-secondary" onclick="openCustomCompose('${esc(c.slug)}')">Edit</button>` : ''}
+        <button class="btn btn-small btn-ghost" onclick="customAction('${esc(c.slug)}','rebuild')" title="Rebuild the image and recreate containers (compose up -d --build)">Rebuild &amp; restart</button>
         <button class="btn btn-small btn-danger" onclick="removeCustom('${esc(c.slug)}')">Remove</button>
       </div>
     </div>`;
