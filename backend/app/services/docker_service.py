@@ -112,8 +112,15 @@ def list_images():
 
 
 def container_action(name: str, action: str):
-    if action not in {"start", "stop", "restart", "remove", "pause", "unpause"}:
+    if action not in {"start", "stop", "restart", "remove", "pause", "unpause", "rebuild"}:
         raise ValueError("Invalid action")
+    if action == "rebuild":
+        # Pull the latest image, then recreate with the existing config
+        # (compose-managed containers are rejected by recreate_container).
+        old = summarize_container(name)
+        if old.get("image"):
+            _docker("pull", old["image"], timeout=900)
+        return recreate_container(name, {})
     if action == "remove":
         _docker("rm", "-f", name)
     else:

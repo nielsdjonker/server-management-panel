@@ -320,12 +320,7 @@
           </section>
           <!-- APPS -->
           <section id="page-apps" class="page">
-            <div class="tabs" id="apps-main-tabs" style="margin-bottom:14px">
-              <button class="tab active" id="apps-main-tab-apps" onclick="setAppsMainTab('apps')">Apps &amp; containers</button>
-              <button class="tab" id="apps-main-tab-customs" onclick="setAppsMainTab('customs')">Customs</button>
-            </div>
-            <div id="apps-main-apps">
-            <div class="page-header-row">
+                        <div class="page-header-row">
               <div>
                 <p class="muted">Websites, game servers and Docker containers in one place. Template apps and plain Docker containers share one tile list (an app's own containers are not shown twice); images are listed below.</p>
               </div>
@@ -376,22 +371,8 @@
             </div>
           
           
-            </div>
-            <div id="apps-main-customs" style="display:none">
-            <div class="page-header-row">
-              <div>
-                <p class="muted">Your own Docker Compose projects from <code>~/custom-docker-images/</code> — run in place, managed here (not copies).</p>
-              </div>
-              <div class="row-actions">
-                <button class="btn btn-ghost" onclick="loadCustoms()">Refresh</button>
-                <button class="btn btn-primary" onclick="openCustomBrowse()">Browse for folder…</button>
-              </div>
-            </div>
-            <div id="customs-status" class="muted" style="margin-bottom:12px; font-size:13px">Loading custom projects…</div>
-            <div id="customs-grid" class="cards-grid"></div>
-          
-            </div>
-          </section>
+            
+            </section>
 
           
 
@@ -949,6 +930,6 @@
     <div id="toast-container" class="toast-container"></div>
   </div>
 
-  <script src="/static/js/app.js?v=69"></script>
+  <script src="/static/js/app.js?v=70"></script>
 </body>
 </html>

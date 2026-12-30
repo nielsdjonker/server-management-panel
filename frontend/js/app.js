@@ -261,7 +261,7 @@ const PAGE_INFO = {
     'New app also imports a compose file (Type → compose.yml: paste, upload, or load from a server path).',
     'Game servers: connect to the server LAN IP plus the host port shown on the tile — not the internal container port.',
     'Container ports are opened in UFW automatically when apps/containers start.',
-    'Customs tab: your own compose projects from ~/custom-docker-images/ (or browsed folders) run in place — Start/Stop/Restart/Rebuild, Logs, Files, and Edit compose (edit + save, rebuild & restart).',
+    'Folders in ~/custom-docker-images/ appear as presets under the Customs tab in the New app popup (managed copies managed like other apps).',
   ],
   vms: [
     'Network: NAT (private 192.168.122.x, unreachable inbound), Bridge (existing bridge like vmbr0 — VM gets a LAN IP), Macvtap direct LAN IP (free NICs only), Isolated (no LAN), or none.',
@@ -334,7 +334,7 @@ function showPageInfo() {
 }
 
 function navigate(page) {
-  if (page === 'customs') { page = 'apps'; _openCustomsTab = true; } // Customs is a tab on Apps (v1.3)
+  if (page === 'customs') page = 'apps'; // Customs section removed; folders are presets in New app -> Customs tab (v1.3)
   if (page === 'services') page = 'settings'; // Services moved into Settings (v0.1.12)
   if (page === 'docker') page = 'apps'; // Docker merged into Apps (v0.1.15)
   if (!VALID_PAGES.includes(page)) page = 'dashboard';
@@ -352,11 +352,7 @@ function navigate(page) {
   if (page !== 'apps') stopAppsStatsPolling();
   // load page
   if (page === 'dashboard') loadDashboard();
-  if (page === 'apps') {
-    loadApps(); loadDocker(); startAppsStatsPolling();
-    setAppsMainTab(_openCustomsTab ? 'customs' : 'apps');
-    _openCustomsTab = false;
-  }
+  if (page === 'apps') { loadApps(); loadDocker(); startAppsStatsPolling(); }
   if (page === 'vms') loadVMs();
   if (page === 'proxy') loadProxy();
   if (page === 'vpn') loadVPN();
@@ -674,7 +670,6 @@ function containerCard(c) {
       </div>
       <div class="app-card-actions">
         <button class="btn btn-small btn-secondary" onclick="containerAction('${esc(c.name)}','start')">Start</button>
-        <button class="btn btn-small btn-ghost" onclick="containerAction('${esc(c.name)}','restart')">Restart</button>
         <button class="btn btn-small btn-ghost" onclick="containerAction('${esc(c.name)}','stop')">Stop</button>
         <button class="btn btn-small btn-ghost" onclick="openContainerManage('${esc(c.name)}')">Manage</button>
       </div>
@@ -707,7 +702,6 @@ function appCard(app) {
       </div>
       <div class="app-card-actions">
         <button class="btn btn-small btn-secondary" onclick="appAction('${esc(app.name)}','up')">Start</button>
-        <button class="btn btn-small btn-ghost" onclick="appAction('${esc(app.name)}','restart')">Restart</button>
         <button class="btn btn-small btn-ghost" onclick="appAction('${esc(app.name)}','down')">Stop</button>
         <button class="btn btn-small btn-ghost" onclick="openAppDetails('${esc(app.name)}')">Manage</button>
       </div>
@@ -796,6 +790,7 @@ async function openAppDetails(name) {
       <button class="btn btn-ghost" onclick="openFilesAt(decodeURIComponent('${encArg(app.dir)}'))">Open in Files</button>
       <button class="btn btn-ghost" onclick="saveAppAsTemplate('${esc(name)}')">Save as template</button>
       <button class="btn btn-ghost" onclick="showAppLogs('${esc(name)}')">Logs</button>
+      <button class="btn btn-ghost" onclick="appAction('${esc(name)}','restart'); hideModal(true)">Restart</button>
       <button class="btn btn-ghost" onclick="rebuildApp('${esc(name)}')" title="Rebuild the image and recreate the containers (picks up Dockerfile/code/compose changes) without saving the compose editor first">Rebuild &amp; restart</button>
       <button class="btn btn-secondary" onclick="saveCompose('${esc(name)}')">Save compose</button>
       <button class="btn btn-primary" onclick="saveAndRestartApp('${esc(name)}')">Save & restart</button>
@@ -1194,214 +1189,6 @@ async function loadComposeFromServer() {
 
 
 
-// ---------- Customs (~/custom-docker-images compose projects, in place) ----------
-let _customBrowsePath = null;
-
-async function openCustomBrowse() {
-  showModal('Browse for a compose folder', `
-    <p class="muted" style="margin-top:0">Navigate to a folder that contains a <code>docker-compose.yml</code> (or Dockerfile), then click <strong>Use this folder</strong>. It is registered in the Customs list and run in place — nothing is copied.</p>
-    <div class="mono" id="custom-browse-current" style="font-size:12px; margin-bottom:10px; word-break:break-all"></div>
-    <div id="custom-browse-note" class="field-hint" style="margin-bottom:8px"></div>
-    <div id="custom-browse-list" style="display:flex; flex-direction:column; gap:4px; max-height:320px; overflow:auto"></div>
-  `, `
-    <button class="btn btn-ghost" onclick="hideModal(true)">Cancel</button>
-    <button class="btn btn-primary" id="custom-browse-use" onclick="submitCustomBrowse()" disabled>Use this folder</button>
-  `, true);
-  let start = '/home/voidserver';
-  try {
-    const roots = (await api('/api/files/roots')).roots || [];
-    if (!roots.some(r => r.path === start)) start = (roots.find(r => r.path.startsWith('/home')) || roots[0] || {}).path || start;
-  } catch (e) {}
-  loadCustomBrowse(start);
-}
-
-async function loadCustomBrowse(path) {
-  const list = $('custom-browse-list'), cur = $('custom-browse-current'),
-        note = $('custom-browse-note'), useBtn = $('custom-browse-use');
-  if (!list) return;
-  list.innerHTML = '<div class="muted">Loading…</div>';
-  try {
-    const d = await api('/api/files/list?path=' + encodeURIComponent(path));
-    _customBrowsePath = d.path;
-    const items = d.items || [];
-    const eligible = items.some(i => !i.is_dir && /^(docker-compose|compose)\.ya?ml$/i.test(i.name) || !i.is_dir && i.name === 'Dockerfile');
-    if (cur) cur.textContent = d.path;
-    if (note) note.textContent = eligible ? '✓ docker-compose.yml / Dockerfile found here — ready to add.' : 'No docker-compose.yml or Dockerfile in this folder yet.';
-    if (useBtn) useBtn.disabled = !eligible;
-    const dirs = items.filter(i => i.is_dir);
-    list.innerHTML = `
-      ${d.parent ? `<button class="btn btn-ghost btn-small" style="justify-content:flex-start" onclick="loadCustomBrowse('${esc(d.parent)}')">↑ .. (parent)</button>` : ''}
-      ${dirs.map(i => `<button class="btn btn-ghost btn-small" style="justify-content:flex-start" onclick="loadCustomBrowse(decodeURIComponent('${encArg(i.path)}'))">▸ ${esc(i.name)}/</button>`).join('') || '<div class="muted">No subfolders.</div>'}`;
-  } catch (e) {
-    list.innerHTML = `<div class="form-error" style="display:block">${esc(e.message)}</div>`;
-    if (useBtn) useBtn.disabled = true;
-  }
-}
-
-async function submitCustomBrowse() {
-  if (!_customBrowsePath) return;
-  try {
-    const d = await api('/api/customs', { method: 'POST', body: JSON.stringify({ path: _customBrowsePath }) });
-    toast('Added: ' + ((d.custom && d.custom.name) || _customBrowsePath), 'success');
-    hideModal(true);
-    loadCustoms();
-  } catch (e) { toast('Add failed: ' + e.message, 'error'); }
-}
-
-async function removeCustom(slug) {
-  if (!confirm(`Remove "${slug}" from the Customs list? Files on disk are NOT deleted — it just stops showing here.`)) return;
-  try {
-    await api(`/api/customs/${encodeURIComponent(slug)}`, { method: 'DELETE', body: '{}' });
-    toast('Removed from Customs list', 'success');
-    loadCustoms();
-  } catch (e) { toast('Remove failed: ' + e.message, 'error'); }
-}
-
-let _openCustomsTab = false;
-function setAppsMainTab(tab) {
-  const isCustoms = tab === 'customs';
-  const a = $('apps-main-apps'), c = $('apps-main-customs');
-  if (a) a.style.display = isCustoms ? 'none' : '';
-  if (c) c.style.display = isCustoms ? '' : 'none';
-  const ta = $('apps-main-tab-apps'), tc = $('apps-main-tab-customs');
-  if (ta) ta.classList.toggle('active', !isCustoms);
-  if (tc) tc.classList.toggle('active', isCustoms);
-  if (isCustoms) loadCustoms();
-}
-
-async function loadCustoms() {
-  const grid = $('customs-grid'), st = $('customs-status');
-  if (!grid) return;
-  try {
-    const d = await api('/api/customs');
-    const items = d.customs || [];
-    if (st) st.textContent = items.length ? `${items.length} custom project(s) — running in place from ~/custom-docker-images/` : 'No custom compose folders found yet.';
-    grid.innerHTML = items.length ? items.map(customCard).join('') : `
-      <div class="empty-state">
-        <div class="empty-icon">▣</div>
-        <h3>No custom projects yet</h3>
-        <p class="muted">Drop a folder with a <code>docker-compose.yml</code> into <code>~/custom-docker-images/&lt;name&gt;/</code> on the server, then Refresh — it shows up here ready to Start.</p>
-      </div>`;
-  } catch (e) {
-    if (st) st.textContent = 'Could not load customs: ' + e.message;
-  }
-}
-
-function customCard(c) {
-  const icon = (c.name || 'C').slice(0, 1).toUpperCase();
-  const badge = c.status === 'running' ? '<span class="badge badge-green"><span class="status-dot running"></span>Running</span>'
-    : c.status === 'partial' ? '<span class="badge badge-yellow"><span class="status-dot partial"></span>Partial</span>'
-    : `<span class="badge badge-gray"><span class="status-dot stopped"></span>${esc(c.status || 'Stopped')}</span>`;
-  const ports = (c.containers || []).map(x => x.ports).filter(Boolean).join(', ');
-  const firstPort = (ports.match(/:(\d+)\s*(?:->|$)/) || [])[1];
-  const desc = (c.containers && c.containers[0] && c.containers[0].status_text) || c.description || 'Custom Docker Compose project';
-  const statNames = (c.containers || []).map(x => x.name).filter(Boolean).join(',');
-  return `
-    <div class="app-card">
-      <div class="app-card-top">
-        <div class="app-card-title">
-          <div class="app-icon">${esc(icon)}</div>
-          <div>
-            <h4>${esc(c.name)}</h4>
-            <div class="app-meta">Custom compose · ${esc(c.slug)}</div>
-            <div class="app-meta mono" style="font-size:11px">${esc(c.path)}</div>
-          </div>
-        </div>
-        ${badge}
-      </div>
-      <div class="app-card-desc">${esc(desc)}</div>
-      <div class="app-card-info">
-        <span>Project: <span class="mono">${esc(c.project)}</span></span>
-        ${ports ? `<span>Ports: <span class="mono">${esc(ports)}</span></span>` : ''}
-        ${statNames ? `<span class="mono" data-stats-for="${esc(statNames)}" style="font-size:11px">CPU — · MEM —</span>` : ''}
-        ${!c.has_compose ? '<span class="badge badge-yellow">Dockerfile only — add docker-compose.yml to start</span>' : ''}
-      </div>
-      <div class="app-card-actions">
-        <button class="btn btn-small btn-secondary" onclick="customAction('${esc(c.slug)}','up')">Start</button>
-        <button class="btn btn-small btn-ghost" onclick="customAction('${esc(c.slug)}','restart')">Restart</button>
-        <button class="btn btn-small btn-ghost" onclick="customAction('${esc(c.slug)}','down')">Stop</button>
-        <button class="btn btn-small btn-ghost" onclick="openCustomManage('${esc(c.slug)}')">Manage</button>
-      </div>
-    </div>`;
-}
-
-async function customAction(slug, action) {
-  try {
-    toast(`${action} custom project ${slug}…`);
-    await api(`/api/customs/${encodeURIComponent(slug)}/action`, { method: 'POST', body: JSON.stringify({ action }) });
-    toast(`Custom project ${slug}: ${action} OK`, 'success');
-    loadCustoms();
-  } catch (e) { toast('Failed: ' + e.message, 'error'); }
-}
-
-let _customEdit = null;
-async function openCustomManage(slug) {
-  try {
-    const d = await api('/api/customs');
-    const c = (d.customs || []).find(x => x.slug === slug);
-    if (!c) { toast('Custom project not found', 'error'); return; }
-    _customEdit = c.has_compose ? { slug, path: c.path + '/' + c.compose_file, name: c.name } : null;
-    let composeHtml = '';
-    if (c.has_compose) {
-      const f = await api('/api/files/read?path=' + encodeURIComponent(c.path + '/' + c.compose_file));
-      composeHtml = `
-      <div class="field">
-        <span>${esc(c.compose_file)} — ${esc(c.path)}</span>
-        <textarea id="custom-compose-editor" class="code-editor" style="min-height:300px">${esc(f.content || '')}</textarea>
-        <div class="field-hint">Changes are written to the project's own folder. Save, rebuild &amp; restart rebuilds and recreates the containers.</div>
-      </div>`;
-    } else {
-      composeHtml = `<div class="notice notice-warn">This folder has no docker-compose.yml yet — add one via Files (open the folder), then it can be started here.</div>`;
-    }
-    showModal(`Manage: ${esc(c.name)}`, composeHtml, `
-      <button class="btn btn-danger" onclick="removeCustom('${esc(c.slug)}')">Remove</button>
-      <div style="flex:1"></div>
-      <button class="btn btn-ghost" onclick="showCustomLogs('${esc(c.slug)}')">Logs</button>
-      <button class="btn btn-ghost" onclick="customAction('${esc(c.slug)}','rebuild')">Rebuild &amp; restart</button>
-      ${c.has_compose ? `<button class="btn btn-primary" onclick="saveCustomCompose()">Save, rebuild &amp; restart</button>` : `
-      <button class="btn btn-ghost" onclick="openFilesAt(decodeURIComponent('${encArg(c.path)}'))">Open in Files</button>`}
-    `, true);
-  } catch (e) { toast('Could not open manage: ' + e.message, 'error'); }
-}
-async function openCustomCompose(slug) {
-  try {
-    const d = await api('/api/customs');
-    const c = (d.customs || []).find(x => x.slug === slug);
-    if (!c || !c.compose_file) { toast('No compose file for this project', 'error'); return; }
-    const f = await api('/api/files/read?path=' + encodeURIComponent(c.path + '/' + c.compose_file));
-    _customEdit = { slug, path: c.path + '/' + c.compose_file, name: c.name };
-    showModal(`Edit compose: ${esc(c.name)}`, `
-      <div class="field">
-        <span>${esc(c.compose_file)} — ${esc(c.path)}</span>
-        <textarea id="custom-compose-editor" class="code-editor" style="min-height:340px">${esc(f.content || '')}</textarea>
-        <div class="field-hint">Changes are written to the project's own folder. Save &amp; restart rebuilds and recreates the containers.</div>
-      </div>
-    `, `
-      <button class="btn btn-ghost" onclick="hideModal(true)">Cancel</button>
-      <button class="btn btn-primary" onclick="saveCustomCompose()">Save, rebuild &amp; restart</button>
-    `, true);
-  } catch (e) { toast('Could not open compose editor: ' + e.message, 'error'); }
-}
-
-async function saveCustomCompose() {
-  if (!_customEdit) return;
-  const content = $('custom-compose-editor').value;
-  try {
-    await api('/api/files/write', { method: 'POST', body: JSON.stringify({ path: _customEdit.path, content }) });
-    toast('Compose saved — rebuilding…', 'success');
-    await customAction(_customEdit.slug, 'up');
-    hideModal(true);
-    loadCustoms();
-  } catch (e) { toast('Save failed: ' + e.message, 'error'); }
-}
-
-async function showCustomLogs(slug) {
-  try {
-    const d = await api(`/api/customs/${encodeURIComponent(slug)}/logs?tail=300`);
-    showLogsModal(slug, d.logs || '(no logs)');
-  } catch (e) { toast('Failed to load logs: ' + e.message, 'error'); }
-}
-
 // ---------- Docker ----------
 async function loadDocker() {
   try {
@@ -1477,6 +1264,8 @@ function openContainerManage(name) {
     <button class="btn btn-danger" onclick="containerAction('${esc(name)}','remove')">Remove</button>
     <div style="flex:1"></div>
     <button class="btn btn-ghost" onclick="showContainerLogs('${esc(name)}')">Logs</button>
+    <button class="btn btn-ghost" onclick="containerAction('${esc(name)}','restart'); hideModal(true)">Restart</button>
+    <button class="btn btn-ghost" onclick="containerAction('${esc(name)}','rebuild'); hideModal(true)" title="Pull the latest image and recreate the container with the same config">Rebuild &amp; restart</button>
     <button class="btn btn-ghost" onclick="saveContainerAsTemplate('${esc(name)}')">Template</button>
     <button class="btn btn-secondary" onclick="openEditContainer('${esc(name)}')">Edit</button>
   `);

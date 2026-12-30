@@ -362,18 +362,15 @@ from the top-bar selector — the master proxies API calls to the worker
 (workers also remain fully usable standalone). Terminal and VM console
 are not proxied; open that server's own panel for those.
 
-### Customs (your own compose projects)
-Folders in `~/custom-docker-images/<name>/` with a
-`docker-compose.yml` appear under the **Customs tab on the Apps page**
-(and folders browsed to any location can be registered there) and run
-**in place** (`docker compose -p smp-custom-<name> up -d --build` in
-that folder) with Start/Stop/Restart/Rebuild/Logs and an
-**Edit compose** popup (save → rebuild & restart) — unlike Apps,
-nothing is copied into `data/apps/`, so edits and data stay in your
-folder. Folders with only a Dockerfile are listed but need a compose
-file to start here. The same folders also appear as presets under the
-**Customs tab in the New app popup** (same preset-card style), which
-creates a managed *copy* as a regular app instead.
+### Customs folders as app presets
+Folders in `~/custom-docker-images/<name>/` (Dockerfile and/or
+compose) appear as presets under the **Customs tab in the New app
+popup** (same preset-card style as Website/Game/Docker). Creating
+from one copies the folder into `data/apps/<name>/` as a managed app
+(port/container-name/volume adapted) — manage it thereafter like any
+other app tile (Manage popup: edit compose/files/entrypoint, Logs,
+Restart, **Rebuild & restart**, delete). There is no separate Customs
+page anymore.
 
 ### VPN (WG-Easy)
 Optional WireGuard VPN, integrated into this panel: the **VPN page**
