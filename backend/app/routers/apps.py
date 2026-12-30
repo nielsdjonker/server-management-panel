@@ -22,6 +22,7 @@ class CreateApp(BaseModel):
     smb_user: Optional[str] = None
     smb_pass: Optional[str] = None
     tunnel_token: Optional[str] = None
+    curseforge_key: Optional[str] = None
 
 
 class ComposeUpdate(BaseModel):

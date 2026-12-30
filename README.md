@@ -138,6 +138,9 @@ One-click templates — each app gets its own folder under
   Crafty Controller (Minecraft server manager panel)
   generic SteamCMD
 - **Docker / infrastructure:** Traefik Proxy, Samba file server,
+  plus any folders you drop in `~/custom-docker-images/<name>/`
+  (Dockerfile and/or compose) — they auto-appear here as presets
+  (copied into the new app with port/container-name/volume adapted),
   AdGuard Home (DNS), Watchtower (auto-updates), WG-Easy (WireGuard VPN),
   Cloudflare Tunnel (publish services via tunnel token, no open ports)
 - **Import compose:** paste a `docker-compose.yml`, upload a `.yml` from your

@@ -1052,6 +1052,10 @@ function renderCreateExtraFields() {
     html = `
       <label class="field"><span>Cloudflare Tunnel token</span><input type="password" id="new-app-tunnel-token" placeholder="Paste connector token from Zero Trust -> Networks -> Tunnels" autocomplete="off" />
       <div class="field-hint">Stored in this app's docker-compose.yml (edit it later via Manage). Routes/hostnames are configured in the Cloudflare dashboard.</div></label>`;
+  } else if (id === 'folder:minecraft-panel') {
+    html = `
+      <label class="field"><span>CurseForge API key (optional)</span><input type="password" id="new-app-cfkey" placeholder="Free key from console.curseforge.com" autocomplete="off" />
+      <div class="field-hint">Enables the CurseForge tab in the Minecraft Panel Mod Center. Stored in this app's docker-compose.yml.</div></label>`;
   } else if (id === 'rust') {
     html = `
       <label class="field"><span>RCON password (optional)</span><input type="text" id="new-app-rconpass" placeholder="Leave empty to auto-generate" />
@@ -1111,6 +1115,7 @@ async function submitCreateApp() {
   const dbpass = $('new-app-dbpass'); if (dbpass) body.db_pass = dbpass.value.trim();
   const rconpass = $('new-app-rconpass'); if (rconpass) body.rcon_pass = rconpass.value.trim();
   const tt = $('new-app-tunnel-token'); if (tt) body.tunnel_token = tt.value.trim();
+  const cfk = $('new-app-cfkey'); if (cfk) body.curseforge_key = cfk.value.trim();
   const share = $('new-app-share'); if (share) body.share_name = share.value.trim();
   const smbUser = $('new-app-smb-user'); if (smbUser) body.smb_user = smbUser.value.trim();
   const smbPass = $('new-app-smb-pass'); if (smbPass) body.smb_pass = smbPass.value.trim();
