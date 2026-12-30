@@ -1508,3 +1508,33 @@ def list_os_variants():
             out.append({"id": parts[0].strip(), "name": parts[1].strip()})
     # limit to keep payload sane
     return out[:500]
+
+
+def list_isos():
+    """Installer ISO images found in the usual locations (for the Create-VM
+    ISO picker). Returns [{path, name, size, dir}] sorted by dir/name."""
+    home = Path.home()
+    dirs = []
+    for d in (home / "isos", home / "iso's", Path("/var/lib/libvirt/images/isos"), Path("/srv/isos")):
+        if d.is_dir() and d not in dirs:
+            dirs.append(d)
+    out = []
+    seen = set()
+    for d in dirs:
+        try:
+            entries = sorted(d.iterdir(), key=lambda x: x.name.lower())
+        except OSError:
+            continue
+        for f in entries:
+            if not f.is_file() or f.suffix.lower() not in (".iso", ".img"):
+                continue
+            rp = str(f)
+            if rp in seen:
+                continue
+            seen.add(rp)
+            try:
+                size = f.stat().st_size
+            except OSError:
+                size = 0
+            out.append({"path": rp, "name": f.name, "size": size, "dir": str(d)})
+    return out

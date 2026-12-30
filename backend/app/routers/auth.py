@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, Response, Depends
 from pydantic import BaseModel
-from ..auth import authenticate, create_token, get_current_user, save_admin, get_admin, ensure_admin, root_status, enable_root, disable_root
+from ..auth import authenticate, create_token, get_current_user, save_admin, get_admin, ensure_admin, root_status, enable_root, disable_root, must_change_password, change_username, request_password_reset
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -25,11 +25,7 @@ def login(body: LoginBody, response: Response):
     response.set_cookie("panel_token", token, httponly=True, samesite="lax", path="/")
     admin = get_admin()
     needs_password_change = False
-    # default password is 'admin' on fresh install
-    # we detect by checking if it verifies against 'admin'
-    from ..auth import verify_password
-    if admin and verify_password("admin", admin["password_hash"]):
-        needs_password_change = True
+    needs_password_change = must_change_password(admin)
     return {"token": token, "username": body.username, "needs_password_change": needs_password_change}
 
 
@@ -42,11 +38,7 @@ def logout(response: Response):
 @router.get("/me")
 def me(user=Depends(get_current_user)):
     admin = get_admin()
-    needs_password_change = False
-    if admin:
-        from ..auth import verify_password
-        needs_password_change = verify_password("admin", admin["password_hash"])
-    return {"username": user, "needs_password_change": needs_password_change}
+    return {"username": user, "needs_password_change": must_change_password(admin)}
 
 
 class RootEnableBody(BaseModel):
@@ -69,6 +61,34 @@ def post_root_enable(body: RootEnableBody, user=Depends(get_current_user)):
 def post_root_disable(user=Depends(get_current_user)):
     disable_root()
     return root_status()
+
+
+class UsernameBody(BaseModel):
+    current_password: str
+    new_username: str
+
+
+class ForgotBody(BaseModel):
+    username: str
+
+
+@router.post("/username")
+def change_username_ep(body: UsernameBody, user=Depends(get_current_user)):
+    try:
+        new_name = change_username(body.current_password, body.new_username)
+    except PermissionError as e:
+        raise HTTPException(status_code=401, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"ok": True, "username": new_name, "token": create_token(new_name)}
+
+
+@router.post("/forgot-password")
+def forgot_password(body: ForgotBody):
+    # Always answer generically (don't reveal whether the user exists).
+    generated = request_password_reset(body.username)
+    return {"ok": True, "generated": generated,
+            "message": "If that username exists, a temporary password was written to the service log on the server. Run: sudo journalctl -u server-panel | grep 'Temporary password' — then sign in with it (you will be forced to change it)."}
 
 
 @router.post("/change-password")

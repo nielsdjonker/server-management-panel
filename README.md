@@ -1,4 +1,4 @@
-# Server Management Panel v1.1 (SMP)
+# Server Management Panel v1.2 (SMP)
 
 ![release](https://img.shields.io/github/v/release/nielsdjonker/server-management-panel) ![license](https://img.shields.io/github/license/nielsdjonker/server-management-panel)
 
@@ -197,6 +197,34 @@ button per tile:
 - **Console:** in-browser VNC (noVNC is vendored locally — no CDN needed on
   the viewing device). VM must be running with VNC graphics.
 - Networks/storage-pool overview; OS-variant picker (osinfo-db)
+
+### Backups
+Settings → **Backups**: one-click backups of apps (compose + files),
+shut-off VMs (domain XML + disks) and panel config into
+`data/backups/<timestamp>-<label>/`, with restore (a pre-restore safety
+backup is created automatically) and delete. Running VMs are skipped
+with a warning — shut them off to include their disks. Backups contain
+secrets (proxy/WG credentials) — keep the folder private.
+
+### Password recovery
+Forgot the panel password? Use **“Forgot password?”** on the login
+screen: if the username exists, a one-time temporary password is
+generated, stored hashed, and **printed once to the service log**.
+On the server run:
+
+```bash
+sudo journalctl -u server-panel | grep "Temporary password"
+```
+
+Sign in with it (you are forced to change it immediately). Requests
+are throttled to once per minute per username. No-log-access fallback:
+stop the service, move `data/admin.json` aside, start the service —
+a fresh `admin`/`admin` login is created (change it at once), at the
+cost of invalidating existing sessions/pairing tokens.
+
+Your username can be changed in Settings → Account (current password
+required); the temporary-password flow is the recovery path if that
+password is also forgotten.
 
 ### Settings page (one-time setup)
 

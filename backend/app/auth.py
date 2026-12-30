@@ -48,16 +48,75 @@ def get_admin():
     return json.loads(ADMIN_FILE.read_text())
 
 
-def save_admin(username: str, password: str):
-    data = {"username": username, "password_hash": hash_password(password)}
+def save_admin(username: str, password: str, must_change_password: bool = False):
+    data = {"username": username, "password_hash": hash_password(password),
+            "must_change_password": bool(must_change_password)}
     ADMIN_FILE.write_text(json.dumps(data))
     os.chmod(ADMIN_FILE, 0o600)
+
+
+def must_change_password(admin=None) -> bool:
+    admin = admin if admin is not None else get_admin()
+    if not admin:
+        return False
+    if admin.get("must_change_password"):
+        return True
+    return verify_password("admin", admin.get("password_hash", ""))
+
+
+def change_username(current_password: str, new_username: str) -> str:
+    admin = get_admin()
+    if not admin:
+        raise ValueError("No admin configured")
+    if not verify_password(current_password or "", admin["password_hash"]):
+        raise PermissionError("Current password is incorrect")
+    new_username = (new_username or "").strip()
+    import re as _re
+    if not _re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]{1,31}$", new_username):
+        raise ValueError("Username must be 2-32 chars: letters, numbers, - _ .")
+    data = {"username": new_username, "password_hash": admin["password_hash"],
+            "must_change_password": bool(admin.get("must_change_password"))}
+    ADMIN_FILE.write_text(json.dumps(data))
+    try:
+        os.chmod(ADMIN_FILE, 0o600)
+    except OSError:
+        pass
+    return new_username
+
+
+_forgot_last_request: dict = {}
+
+
+def request_password_reset(username: str) -> bool:
+    """Forgot-password: mint a temporary password, store its hash, and
+    print the plaintext to the service log (stdout -> journal) exactly
+    once. Throttled to 1x/60s per username."""
+    username = (username or "").strip()
+    admin = get_admin()
+    if not admin or admin.get("username") != username:
+        return False
+    now = time.time()
+    if now - float(_forgot_last_request.get(username, 0)) < 60:
+        return False
+    _forgot_last_request[username] = now
+    temp = secrets.token_urlsafe(12)
+    ADMIN_FILE.write_text(json.dumps({
+        "username": username,
+        "password_hash": hash_password(temp),
+        "must_change_password": True,
+    }))
+    try:
+        os.chmod(ADMIN_FILE, 0o600)
+    except OSError:
+        pass
+    print(f"[auth] Temporary password for user '{username}': {temp}  (one-time login — change it immediately; requested via Forgot password)", flush=True)
+    return True
 
 
 def ensure_admin():
     # Default admin is created on first run; password must be changed on first login.
     if not get_admin():
-        save_admin("admin", "admin")
+        save_admin("admin", "admin", must_change_password=True)
         return True
     return False
 

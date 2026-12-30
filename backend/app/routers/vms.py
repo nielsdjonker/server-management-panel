@@ -126,6 +126,11 @@ def delete_template(slug: str, user=Depends(get_current_user)):
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@router.get("/isos")
+def isos(user=Depends(get_current_user)):
+    return {"isos": vm_service.list_isos()}
+
+
 @router.get("/networks")
 def networks(user=Depends(get_current_user)):
     return {"networks": vm_service.list_networks()}

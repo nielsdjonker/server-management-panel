@@ -4,6 +4,7 @@ import shutil
 import socket
 import time
 import subprocess
+import json
 from datetime import datetime, timezone
 
 try:
@@ -238,3 +239,68 @@ def power_action(action: str):
     cmd = ["sudo", "systemctl", "reboot"] if action == "reboot" else ["sudo", "systemctl", "poweroff"]
     subprocess.Popen(cmd)
     return {"ok": True, "action": action}
+
+
+def get_disk_health():
+    """Physical disks (lsblk) with per-disk usage (via partitions) and
+    SMART verdict/temperature when smartctl is available (sudo rule).
+    Degrades gracefully: without smartmontools, health is 'unknown'."""
+    import re as _re
+    disks = []
+    try:
+        r = subprocess.run(["lsblk", "-J", "-d", "-o", "NAME,TYPE,SIZE,MODEL,SERIAL,ROTA,TRAN"],
+                           capture_output=True, text=True, timeout=20)
+        data = json.loads(r.stdout or "{}")
+        for d in data.get("blockdevices", []):
+            if d.get("type") != "disk":
+                continue
+            disks.append({
+                "name": d.get("name"), "size": d.get("size"),
+                "model": (d.get("model") or "").strip(), "serial": (d.get("serial") or "").strip(),
+                "rota": bool(d.get("rota")), "tran": d.get("tran") or "",
+                "mounted_on": [], "used_percent": None, "smart": None, "temperature_c": None,
+            })
+    except Exception:
+        disks = []
+    by_name = {d["name"]: d for d in disks}
+    # usage aggregated from mounts (/proc/mounts + statvfs; psutil-free)
+    try:
+        for line in open("/proc/mounts"):
+            parts = line.split()
+            if len(parts) < 2:
+                continue
+            dev, mountpoint = parts[0], parts[1]
+            m = _re.match(r"^((?:nvme\d+n\d+)|(?:mmcblk\d+)|(?:sd[a-z]+)|(?:hd[a-z]+)|(?:vd[a-z]+))", dev.replace("/dev/", ""))
+            if not m or m.group(1) not in by_name:
+                continue
+            disk = by_name[m.group(1)]
+            if mountpoint not in disk["mounted_on"]:
+                disk["mounted_on"].append(mountpoint)
+            try:
+                v = os.statvfs(mountpoint)
+                pct = round(100 * (1 - v.f_bavail / max(v.f_blocks, 1)), 1) if v.f_blocks else None
+                if pct is not None:
+                    disk["used_percent"] = max(disk["used_percent"] or 0, pct)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    # SMART verdict (best effort)
+    if shutil.which("smartctl"):
+        for disk in disks:
+            dev = f"/dev/{disk['name']}"
+            try:
+                r = subprocess.run(["sudo", "-n", "smartctl", "-H", "-A", dev],
+                                   capture_output=True, text=True, timeout=25)
+                out = (r.stdout or "") + (r.stderr or "")
+                low = out.lower()
+                if "passed" in low and "smart overall" in low or "smart health status: ok" in low:
+                    disk["smart"] = "PASSED"
+                elif "failed" in low or "critical warning" in low:
+                    disk["smart"] = "FAILED"
+                tm = _re.search(r"Temperature_Celsius[^0-9]*(\d+)", out) or _re.search(r"Current Drive Temperature[^0-9]*(\d+)", out) or _re.search(r"temperature[^0-9]*(\d+)\s*C", out, _re.I)
+                if tm:
+                    disk["temperature_c"] = int(tm.group(1))
+            except Exception:
+                pass
+    return {"disks": disks, "smartctl_available": bool(shutil.which("smartctl"))}

@@ -346,9 +346,10 @@ function navigate(page) {
   // Global status (host pill + root access) must refresh on every page,
   // not only via the Dashboard. (Dashboard does it inside loadDashboard.)
   if (page !== 'dashboard') loadGlobalStatus();
+  if (page !== 'apps') stopAppsStatsPolling();
   // load page
   if (page === 'dashboard') loadDashboard();
-  if (page === 'apps') { loadApps(); loadDocker(); }
+  if (page === 'apps') { loadApps(); loadDocker(); startAppsStatsPolling(); }
   if (page === 'vms') loadVMs();
   if (page === 'proxy') loadProxy();
   if (page === 'vpn') loadVPN();
@@ -450,6 +451,23 @@ async function loadDashboardSummary() {
   const ss = $('setup-status-text');
   if (ss) ss.innerHTML = `<strong>Setup status:</strong> Docker ${dockerOk ? '✓ available' : '✗ unavailable'} · libvirt/KVM ${libvirtOk ? '✓ available' : '✗ unavailable'} · panel service running` +
     ((dockerOk && libvirtOk) ? '' : ' — if a feature shows “unavailable”, check <code>sudo systemctl status docker libvirtd server-panel</code>');
+  try {
+    const dh = await api('/api/system/disks-health');
+    const tbody = document.querySelector('#disk-health-table tbody');
+    const disks = dh.disks || [];
+    if (tbody) {
+      tbody.innerHTML = disks.length ? disks.map(dk => {
+        const smart = dk.smart === 'PASSED' ? '<span class="badge badge-green">PASSED</span>'
+          : dk.smart === 'FAILED' ? '<span class="badge badge-red">FAILED</span>'
+          : '<span class="badge badge-gray">unknown</span>';
+        return `<tr><td><div style="font-weight:500">/dev/${esc(dk.name)}</div><div class="muted" style="font-size:11px">${esc(dk.model || '')} ${esc(dk.serial || '')}</div></td><td>${esc(dk.size || '-')}</td><td>${dk.used_percent != null ? esc(dk.used_percent) + '%' : '-'}</td><td class="mono" style="font-size:11px">${esc((dk.mounted_on || []).join(', ') || '-')}</td><td>${smart}</td><td>${dk.temperature_c != null ? esc(dk.temperature_c) + '°C' : '-'}</td></tr>`;
+      }).join('') : '<tr><td colspan="6" class="table-empty">No physical disks found.</td></tr>';
+    }
+    const note = $('disk-health-note');
+    if (note) note.textContent = dh.smartctl_available
+      ? 'SMART verdicts via smartctl (sudo). A FAILED verdict means back up that disk now.'
+      : 'smartmontools is not installed — disk list/usage only. Fresh installs include it; run sudo ./install.sh to add it here.';
+  } catch (e) { /* best effort */ }
 }
 
 function renderStats(s) {
@@ -545,6 +563,41 @@ function managedContainerNames(apps) {
   return names;
 }
 
+let _appsStatsTimer = null;
+function _parseDockerSize(s) {
+  const m = String(s || '').trim().match(/^([0-9.]+)\s*([KMGT]?i?B)/i);
+  if (!m) return null;
+  const mult = { '': 1, 'B': 1, 'KIB': 1024, 'KB': 1000, 'MIB': 1024**2, 'MB': 1000**2, 'GIB': 1024**3, 'GB': 1000**3, 'TIB': 1024**4 }[(m[2] || '').toUpperCase()] || 1;
+  return parseFloat(m[1]) * mult;
+}
+async function updateAppsStats() {
+  try {
+    const d = await api('/api/docker/stats');
+    const byName = {};
+    (d.stats || []).forEach(s => { byName[String(s.Name || '').replace(/^\//, '')] = s; });
+    document.querySelectorAll('[data-stats-for]').forEach(el => {
+      const names = (el.getAttribute('data-stats-for') || '').split(',').filter(Boolean);
+      let cpu = 0, memU = null, memL = null, found = false;
+      names.forEach(n => {
+        const s = byName[n]; if (!s) return; found = true;
+        cpu += parseFloat(s.CPUPerc) || 0;
+        const parts = String(s.MemUsage || '').split('/');
+        const pu = _parseDockerSize(parts[0]), pl = _parseDockerSize(parts[1]);
+        if (pu != null) { memU = (memU || 0) + pu; memL = (memL || 0) + (pl || 0); }
+      });
+      if (found) el.textContent = `CPU ${cpu.toFixed(1)}% · MEM ${fmtBytes(memU || 0)}${memL ? ' / ' + fmtBytes(memL) : ''}`;
+    });
+  } catch (e) { /* stats are best-effort */ }
+}
+function startAppsStatsPolling() {
+  if (_appsStatsTimer) clearInterval(_appsStatsTimer);
+  updateAppsStats();
+  _appsStatsTimer = setInterval(() => { if (state.page === 'apps') updateAppsStats(); }, 5000);
+}
+function stopAppsStatsPolling() {
+  if (_appsStatsTimer) { clearInterval(_appsStatsTimer); _appsStatsTimer = null; }
+}
+
 function renderApps() {
   const grid = $('apps-grid');
   if (!grid) return;
@@ -610,6 +663,7 @@ function containerCard(c) {
       <div class="app-card-info">
         <span>Image: <span class="mono">${esc(c.image || '-')}</span></span>
         <span>Ports: <span class="mono">${esc(c.ports || '-')}</span></span>
+        <span class="mono" data-stats-for="${esc(c.name || '')}" style="font-size:11px">CPU — · MEM —</span>
       </div>
       <div class="app-card-actions">
         <button class="btn btn-small btn-secondary" onclick="containerAction('${esc(c.name)}','start')">Start</button>
@@ -644,6 +698,7 @@ function appCard(app) {
       <div class="app-card-desc">${esc(app.description || 'No description')}</div>
       <div class="app-card-info">
         <span>Port: <span class="mono">${esc(app.port || '-')}</span></span>
+        <span class="mono" data-stats-for="${esc((app.containers || []).join(','))}" style="font-size:11px">CPU — · MEM —</span>
         ${url ? `<span><a href="${esc(url)}" target="_blank" rel="noopener" style="color:#9fc2ff">Open site ↗</a></span>` : ''}
       </div>
       <div class="app-card-actions">
@@ -1697,6 +1752,27 @@ function openVMConsole(name) {
   `, true);
 }
 
+async function populateVmIsos() {
+  const sel = $('vm-iso-select');
+  if (!sel) return;
+  try {
+    const d = await api('/api/vms/isos');
+    const isos = d.isos || [];
+    sel.innerHTML = isos.map(i => `<option value="${esc(i.path)}">${esc(i.name)} (${fmtBytes(i.size || 0)})</option>`).join('') +
+      '<option value="__custom">Custom path…</option>';
+    if (!isos.length) sel.value = '__custom';
+  } catch (e) {
+    sel.innerHTML = '<option value="__custom">Custom path…</option>';
+  }
+  onVmIsoSelectChange();
+}
+
+function onVmIsoSelectChange() {
+  const sel = $('vm-iso-select'), wrap = $('vm-iso-custom-wrap');
+  if (!sel || !wrap) return;
+  wrap.style.display = sel.value === '__custom' ? '' : 'none';
+}
+
 async function openCreateVMModal() {
   // fetch os variants (best effort)
   let variants = [];
@@ -1745,8 +1821,10 @@ async function openCreateVMModal() {
       <label class="field"><span>Resize cloned disk to at least (GB, optional)</span><input type="number" id="vm-template-resize-gb" min="1" step="1" placeholder="Leave empty to keep template size" /></label>
     </div>
     <div id="field-vm-iso-wrap">
-      <label class="field"><span>ISO path on server *</span><input type="text" id="vm-iso" placeholder="/home/voidserver/isos/ubuntu.iso" />
-        <div class="field-hint">Full path to an installer ISO on the server.</div></label>
+      <label class="field"><span>Installer ISO *</span>
+        <select id="vm-iso-select" onchange="onVmIsoSelectChange()"><option value="">Loading ISO library…</option></select>
+        <div class="field-hint">Found in ~/isos and other ISO folders on the server. Choose “Custom path…” to type a path anywhere.</div></label>
+      <label class="field" id="vm-iso-custom-wrap" style="display:none"><span>Custom ISO path</span><input type="text" id="vm-iso" placeholder="/home/voidserver/isos/ubuntu.iso" /></label>
     </div>
     <div id="field-vm-image-wrap" style="display:none">
       <label class="field"><span>Disk image path on server *</span><input type="text" id="vm-image" placeholder="/home/voidserver/isos/my-vm.qcow2 or .vdi" />
@@ -1760,6 +1838,7 @@ async function openCreateVMModal() {
     <button class="btn btn-primary" id="vm-create-btn" onclick="submitCreateVM()">Create VM</button>
   `);
   setVmCreateMode('iso');
+  populateVmIsos();
 }
 
 let _vmCreateMode = 'iso';
@@ -1815,7 +1894,7 @@ async function submitCreateVM() {
     const rg = parseInt($('vm-resize-gb').value, 10);
     body.target_disk_gb = rg > 0 ? rg : null;
   } else {
-    body.iso_path = $('vm-iso').value.trim();
+    { const _s = $('vm-iso-select'); body.iso_path = (_s && _s.value && _s.value !== '__custom') ? _s.value : $('vm-iso').value.trim(); }
     body.disk_image_path = null;
   }
   if (!body.name) { err.textContent = 'VM name is required.'; err.style.display = 'block'; return; }
@@ -1865,7 +1944,7 @@ async function loadVPN() {
   _vpnShow('vpn-setup-panel', false);
   _vpnShow('vpn-creds-panel', false);
   _vpnShow('vpn-clients-panel', false);
-  status.className = 'notice notice-info'; status.style.marginBottom = '14px';
+  status.className = 'muted'; status.style.marginBottom = '14px'; status.style.fontSize = '13px';
 
   if (!st.installed) {
     status.className = 'notice notice-warn';
@@ -1914,6 +1993,114 @@ async function submitVpnSetup() {
     toast('WG-Easy setup finished and connected', 'success');
     loadVPN();
   } catch (e) { toast('Setup failed: ' + e.message, 'error'); }
+}
+
+function openForgotModal() {
+  showModal('Forgot password', `
+    <p class="muted" style="margin-top:0">Enter your panel username. If it exists, a one-time temporary password is generated and printed to the panel service log on the server — you must be able to read the server log (SSH/sudo) to recover access:</p>
+    <p class="mono" style="font-size:12px">sudo journalctl -u server-panel | grep 'Temporary password'</p>
+    <p class="muted">Sign in with the temporary password (you will be forced to change it immediately). Requests are throttled to once per minute.</p>
+    <label class="field"><span>Username</span><input type="text" id="forgot-username" value="${esc(($('login-username') || {}).value || '')}" /></label>
+    <div id="forgot-result" class="field-hint" style="margin-top:6px"></div>
+  `, `
+    <button class="btn btn-ghost" onclick="hideModal(true)">Cancel</button>
+    <button class="btn btn-primary" onclick="submitForgot()">Generate temporary password</button>
+  `);
+  setTimeout(() => { const el = $('forgot-username'); if (el) el.focus(); }, 50);
+}
+
+async function submitForgot() {
+  const username = $('forgot-username').value.trim();
+  const out = $('forgot-result');
+  if (!username) { toast('Enter your username', 'error'); return; }
+  try {
+    const res = await api('/api/auth/forgot-password', { method: 'POST', body: JSON.stringify({ username }) });
+    if (out) out.textContent = res.message || 'Done — check the service log.';
+    toast('Temporary password written to the service log (if the user exists)', 'success');
+  } catch (e) { if (out) out.textContent = e.message; }
+}
+
+async function saveUsername() {
+  const new_username = $('account-new-username').value.trim();
+  const current_password = $('account-password').value;
+  if (!new_username || !current_password) { toast('Enter a new username and your current password', 'error'); return; }
+  try {
+    const res = await api('/api/auth/username', { method: 'POST', body: JSON.stringify({ current_password, new_username }) });
+    if (res.token) { state.token = res.token; localStorage.setItem('panel_token', res.token); }
+    if (state.user) state.user.username = res.username;
+    const un = $('user-name'), av = $('user-avatar');
+    if (un) un.textContent = res.username;
+    if (av) av.textContent = (res.username || 'A').slice(0, 1).toUpperCase();
+    $('account-password').value = '';
+    toast('Username changed to ' + res.username, 'success');
+    loadSettingsPage();
+  } catch (e) { toast('Failed: ' + e.message, 'error'); }
+}
+
+async function createBackup() {
+  const btn = $('backup-create-btn');
+  const label = $('backup-label').value.trim();
+  const body = {
+    label,
+    include_apps: $('backup-inc-apps').checked,
+    include_vms: $('backup-inc-vms').checked,
+    include_config: $('backup-inc-config').checked,
+  };
+  if (btn) { btn.disabled = true; btn.textContent = 'Creating…'; }
+  try {
+    const m = await api('/api/backups', { method: 'POST', body: JSON.stringify(body) });
+    const MB = Math.round((m.size_bytes || 0) / 1048576 * 10) / 10;
+    toast(`Backup created: ${m.name} (${MB} MB)`, 'success');
+    if ((m.skipped_vms_running || []).length) toast('Skipped running VMs: ' + m.skipped_vms_running.join(', ') + ' — shut them off to include their disks', 'warn');
+    if ((m.warnings || []).length) toast(m.warnings.join(' '), 'error');
+    loadBackups();
+  } catch (e) { toast('Backup failed: ' + e.message, 'error'); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = 'Create backup now'; } }
+}
+
+async function loadBackups() {
+  const st = $('backup-status');
+  try {
+    const d = await api('/api/backups');
+    const list = d.backups || [];
+    if (st) st.textContent = list.length ? `${list.length} backup(s) in data/backups/` : 'No backups yet — create your first one above.';
+    const tbody = document.querySelector('#backups-table tbody');
+    if (!tbody) return;
+    tbody.innerHTML = list.length ? list.map(b => `
+      <tr>
+        <td><div style="font-weight:500">${esc(b.name)}</div>${b.label ? `<div class="muted" style="font-size:11px">${esc(b.label)}</div>` : ''}</td>
+        <td class="muted">${b.created_at ? esc(new Date(b.created_at).toLocaleString()) : '-'}</td>
+        <td>${esc(fmtBytes(b.size_bytes || 0))}</td>
+        <td class="muted" style="font-size:12px">apps: ${esc((b.apps || []).join(', ') || '—')}<br/>vms: ${esc((b.vms || []).map(v => v.name || v).join(', ') || '—')}${(b.skipped_vms_running || []).length ? `<br/>skipped (running): ${esc(b.skipped_vms_running.join(', '))}` : ''}</td>
+        <td class="actions-cell">
+          <button class="btn btn-small btn-secondary" onclick="restoreBackup('${esc(b.name)}')">Restore</button>
+          <button class="btn btn-small btn-danger" onclick="deleteBackup('${esc(b.name)}')">Delete</button>
+        </td>
+      </tr>`).join('') : '<tr><td colspan="5" class="table-empty">No backups yet.</td></tr>';
+  } catch (e) {
+    if (st) st.textContent = 'Could not load backups: ' + e.message;
+  }
+}
+
+async function restoreBackup(name) {
+  if (!confirm(`Restore backup "${name}"?\n\nApps and panel config will be replaced (a pre-restore safety backup is created first). Running apps get restarted; VMs must be shut off to restore their disks.`)) return;
+  try {
+    const res = await api(`/api/backups/${encodeURIComponent(name)}/restore`, { method: 'POST', body: JSON.stringify({ restore_apps: true, restore_vms: true, restore_config: true }) });
+    toast('Restore finished', 'success');
+    if ((res.warnings || []).length) toast(res.warnings.join(' '), 'error');
+    if ((res.results || []).length) toast(res.results.join(' · '), 'success');
+    loadBackups();
+    setTimeout(() => location.reload(), 3000);
+  } catch (e) { toast('Restore failed: ' + e.message, 'error'); }
+}
+
+async function deleteBackup(name) {
+  if (!confirm(`Delete backup "${name}"? This cannot be undone.`)) return;
+  try {
+    await api(`/api/backups/${encodeURIComponent(name)}`, { method: 'DELETE', body: '{}' });
+    toast('Backup deleted', 'success');
+    loadBackups();
+  } catch (e) { toast('Delete failed: ' + e.message, 'error'); }
 }
 
 async function saveVpnCredentials() {
@@ -2078,8 +2265,9 @@ async function loadProxy() {
   }
   if (status) {
     const t = status.traefik || {};
-    $('proxy-status').className = 'notice ' + (t.mode === 'docker' ? 'notice-info' : 'notice-warn');
+    $('proxy-status').className = 'muted';
     $('proxy-status').style.marginBottom = '14px';
+    $('proxy-status').style.fontSize = '13px';
     $('proxy-status').innerHTML = traefikStatusText(status);
   }
   try {
@@ -2263,6 +2451,11 @@ async function loadSettingsPage() {
     $('settings-traefik-status').textContent = 'Could not load proxy status: ' + e.message;
   }
   loadUpdateStatus();
+  try {
+    const me = await api('/api/auth/me');
+    const cur = $('account-current'); if (cur) cur.textContent = me.username || '';
+  } catch (e) {}
+  loadBackups();
 }
 
 async function savePanelPort() {

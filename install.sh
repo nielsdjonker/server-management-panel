@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  Server Management Panel v1.1 (SMP) - Installer
+#  Server Management Panel v1.2 (SMP) - Installer
 # -----------------------------------------------------------------------------
 #  Installs everything the panel needs on a clean Ubuntu Server and starts it:
 #    * Python virtualenv + panel dependencies (FastAPI/Uvicorn)
@@ -21,7 +21,7 @@
 # =============================================================================
 set -euo pipefail
 
-PANEL_NAME="Server Management Panel v1.1 (SMP)"
+PANEL_NAME="Server Management Panel v1.2 (SMP)"
 PANEL_PORT="${PANEL_PORT:-8443}"
 PANEL_HOST="${PANEL_HOST:-0.0.0.0}"
 # Who the panel service should run as: the user who invoked sudo, else $USER
@@ -36,7 +36,7 @@ SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURC
 SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
 SERVICE_NAME="server-panel"
 
-log()  { printf '\n\033[1;34m== SMP v1.1 ==\033[0m [+%s] %s\n' "$(fmt_duration $(( SECONDS - START_TS )))" "$*"; }
+log()  { printf '\n\033[1;34m== SMP v1.2 ==\033[0m [+%s] %s\n' "$(fmt_duration $(( SECONDS - START_TS )))" "$*"; }
 warn() { printf '\033[1;33m[warn]\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31m[error]\033[0m %s\n' "$*" >&2; exit 1; }
 
@@ -295,7 +295,7 @@ if [ "$SKIP_APT" -eq 0 ] && [ "$DISTRO_FAMILY" = "dnf" ]; then
   # python3-pip also provides a working venv module on Fedora.
   run_root dnf install -y \
     python3-pip git curl avahi-daemon bridge-utils ufw \
-    qemu-system-x86 qemu-img libvirt edk2-ovmf osinfo-db
+    qemu-system-x86 qemu-img libvirt edk2-ovmf osinfo-db smartmontools
   # virt-install lives in its own package on Fedora 43+ ("virtinst" before):
   run_root dnf install -y virt-install || run_root dnf install -y virtinst
   # Docker: Fedora ships Podman natively; the panel needs Docker + the
@@ -321,7 +321,7 @@ elif [ "$SKIP_APT" -eq 0 ]; then
     docker.io docker-compose-v2 \
     qemu-system-x86 qemu-utils \
     libvirt-daemon-system libvirt-clients virtinst \
-    bridge-utils osinfo-db-tools \
+    bridge-utils osinfo-db-tools smartmontools \
     ufw curl git avahi-daemon
   # Reverse proxy: the panel's Traefik app (Apps page template "Traefik Proxy")
   # runs as a Docker container managed from the Settings/Proxy pages —
@@ -347,7 +347,7 @@ log "Installing restricted sudo rules for the panel user..."
 SUDOERS_TMP="$(mktemp)"
 cat > "$SUDOERS_TMP" <<EOF
 # SMP panel: only the exact commands the panel itself runs as root.
-$PANEL_USER ALL=(root) NOPASSWD: /usr/bin/systemctl start *, /usr/bin/systemctl stop *, /usr/bin/systemctl restart *, /usr/bin/systemctl enable *, /usr/bin/systemctl disable *, /usr/bin/systemctl is-active *, /usr/bin/systemctl daemon-reload, /usr/bin/virt-install *, /usr/bin/cp *, /usr/bin/chown *, /usr/bin/mkdir *, /usr/bin/chmod *, /usr/bin/install *, /usr/bin/qemu-img *, /usr/sbin/ufw *, /usr/bin/test *, /usr/bin/find *, /usr/bin/rm *, /usr/bin/systemctl reboot, /usr/bin/systemctl poweroff
+$PANEL_USER ALL=(root) NOPASSWD: /usr/bin/systemctl start *, /usr/bin/systemctl stop *, /usr/bin/systemctl restart *, /usr/bin/systemctl enable *, /usr/bin/systemctl disable *, /usr/bin/systemctl is-active *, /usr/bin/systemctl daemon-reload, /usr/bin/virt-install *, /usr/bin/cp *, /usr/bin/chown *, /usr/bin/mkdir *, /usr/bin/chmod *, /usr/bin/install *, /usr/bin/qemu-img *, /usr/sbin/ufw *, /usr/sbin/smartctl *, /usr/bin/test *, /usr/bin/find *, /usr/bin/rm *, /usr/bin/systemctl reboot, /usr/bin/systemctl poweroff
 EOF
 run_root install -m 440 "$SUDOERS_TMP" /etc/sudoers.d/server-panel
 rm -f "$SUDOERS_TMP"
@@ -400,7 +400,7 @@ log "Installing systemd service ($SERVICE_NAME)..."
 UNIT_TMP="$(mktemp)"
 cat > "$UNIT_TMP" <<EOF
 [Unit]
-Description=Server Management Panel v1.1 (SMP)
+Description=Server Management Panel v1.2 (SMP)
 After=network.target docker.service libvirtd.service
 Wants=docker.service libvirtd.service
 

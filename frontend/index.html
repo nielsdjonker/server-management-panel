@@ -32,7 +32,7 @@
         <form id="login-form" class="login-form">
           <label class="field">
             <span>Username</span>
-            <input type="text" id="login-username" name="username" autocomplete="username" value="admin" required />
+            <input type="text" id="login-username" name="username" autocomplete="username" placeholder="Username" required />
           </label>
           <label class="field">
             <span>Password</span>
@@ -40,7 +40,7 @@
           </label>
           <div id="login-error" class="form-error" style="display:none"></div>
           <button type="submit" class="btn btn-primary btn-block" id="login-btn">Sign in</button>
-          <p class="login-note muted">Default login: <code>admin</code> / <code>admin</code>. You’ll be asked to change it.</p>
+          <button type="button" class="btn btn-ghost btn-block" id="forgot-btn" onclick="openForgotModal()">Forgot password?</button>
         </form>
       </div>
       <div class="login-foot muted">Runs locally on this machine. Manage Docker, VMs, files, and app deployments from one place.</div>
@@ -233,6 +233,23 @@
                   <div class="stat-card"><div class="stat-label">VMs running</div><div class="stat-value" id="dash-vms">-</div><div class="stat-sub" id="dash-vms-sub">-</div></div>
                   <div class="stat-card"><div class="stat-label">Docker images</div><div class="stat-value" id="dash-images">-</div><div class="stat-sub">local images</div></div>
                 </div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>Disk health</h3>
+                  <p class="muted">Physical disks, usage and SMART verdicts (smartmontools via the installer)</p>
+                </div>
+                <button class="btn btn-ghost btn-small" onclick="loadDashboard()">Refresh</button>
+              </div>
+              <div class="panel-body table-wrap">
+                <table class="data-table" id="disk-health-table">
+                  <thead><tr><th>Disk</th><th>Size</th><th>Used</th><th>Mounted</th><th>SMART</th><th>Temp</th></tr></thead>
+                  <tbody><tr><td colspan="6" class="table-empty">Loading disk health…</td></tr></tbody>
+                </table>
+                <div id="disk-health-note" class="muted" style="font-size:12px; margin-top:8px"></div>
               </div>
             </div>
 
@@ -442,7 +459,7 @@
               </div>
             </div>
 
-            <div id="proxy-status" class="notice notice-info" style="margin-bottom:14px">Loading proxy status…</div>
+            <div id="proxy-status" class="muted" style="margin-bottom:14px; font-size:13px">Loading proxy status…</div>
 
             <div class="panel">
               <div class="panel-header">
@@ -470,7 +487,7 @@
                 <a class="btn btn-secondary" id="vpn-open-btn" href="#" target="_blank" rel="noopener" style="display:none">Open WG-Easy panel ↗</a>
               </div>
             </div>
-            <div id="vpn-status" class="notice notice-info" style="margin-bottom:14px">Checking WG-Easy status…</div>
+            <div id="vpn-status" class="muted" style="margin-bottom:14px; font-size:13px">Checking WG-Easy status…</div>
 
             <div class="panel" id="vpn-not-installed" style="display:none">
               <div class="panel-body" style="text-align:center; padding:28px 18px">
@@ -767,6 +784,48 @@
             </div>
 
             <div class="panel" style="margin-bottom:16px;">
+              <div class="panel-header"><div><h3>Account</h3>
+                <p class="muted">Panel login account. Current username: <strong id="account-current">…</strong></p></div></div>
+              <div class="panel-body">
+                <div class="form-row">
+                  <label class="field"><span>New username</span><input type="text" id="account-new-username" placeholder="e.g. voidserver" /></label>
+                  <label class="field"><span>Current password</span><input type="password" id="account-password" autocomplete="current-password" /></label>
+                </div>
+                <div class="row-actions">
+                  <button class="btn btn-secondary" onclick="saveUsername()">Save username</button>
+                  <button class="btn btn-secondary" onclick="openChangePasswordModal(false)">Change password</button>
+                </div>
+                <div class="field-hint" style="margin-top:8px">Forgot your password? Use “Forgot password?” on the login screen — a one-time temporary password is then printed to the service log (<code>sudo journalctl -u server-panel | grep 'Temporary password'</code>) and you are forced to change it at next login. Full recovery steps are in the README.</div>
+              </div>
+            </div>
+
+            <div class="panel" style="margin-bottom:16px;">
+              <div class="panel-header"><div><h3>Backups</h3>
+                <p class="muted">One-click backups of apps (compose + files), VMs (XML + disks — shut-off VMs only) and panel config, stored in <code>data/backups/</code>. Restoring apps first creates a pre-restore safety backup.</p></div></div>
+              <div class="panel-body">
+                <div id="backup-status" class="muted" style="margin-bottom:12px; font-size:13px">Loading backups…</div>
+                <div class="form-row" style="align-items:end">
+                  <label class="field" style="margin-bottom:0"><span>Label (optional)</span><input type="text" id="backup-label" placeholder="e.g. before-update" /></label>
+                  <div style="display:flex; gap:14px; flex-wrap:wrap; padding-bottom:8px">
+                    <label style="display:flex; gap:6px; align-items:center"><input type="checkbox" id="backup-inc-apps" checked /> Apps/containers</label>
+                    <label style="display:flex; gap:6px; align-items:center"><input type="checkbox" id="backup-inc-vms" checked /> VMs (shut-off only)</label>
+                    <label style="display:flex; gap:6px; align-items:center"><input type="checkbox" id="backup-inc-config" checked /> Panel config</label>
+                  </div>
+                </div>
+                <div class="row-actions" style="margin-top:12px">
+                  <button class="btn btn-primary" id="backup-create-btn" onclick="createBackup()">Create backup now</button>
+                  <button class="btn btn-ghost" onclick="loadBackups()">Refresh list</button>
+                </div>
+                <div class="table-wrap" style="margin-top:14px">
+                  <table class="data-table" id="backups-table">
+                    <thead><tr><th>Backup</th><th>Created</th><th>Size</th><th>Contents</th><th>Actions</th></tr></thead>
+                    <tbody><tr><td colspan="5" class="table-empty">No backups yet.</td></tr></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel" style="margin-bottom:16px;">
               <div class="panel-header"><div><h3>Traefik / HTTPS certificates</h3>
                 <p class="muted">Let's Encrypt certificates via Cloudflare DNS-01 (works for LAN-only names, no port 80 needed). Proxy hosts themselves are managed on the Proxy page.</p></div></div>
               <div class="panel-body">
@@ -863,6 +922,6 @@
     <div id="toast-container" class="toast-container"></div>
   </div>
 
-  <script src="/static/js/app.js?v=59"></script>
+  <script src="/static/js/app.js?v=61"></script>
 </body>
 </html>
