@@ -12,7 +12,7 @@ const state = {
   containers: [],
   images: [],
   customs: [
-    'Customs run in place from ~/custom-docker-images/<name>/ via docker compose -p smp-custom-<name> — unlike Apps, nothing is copied into data/apps.',
+    'Customs run in place via docker compose -p smp-custom-<name> — folders in ~/custom-docker-images/ are listed automatically, and Browse for folder… registers any other folder with a compose file (it stays where it is).',
     'Start = compose up -d --build in that folder; Stop/Restart/Logs work like other containers.',
     'Add a project by dropping a folder with docker-compose.yml into ~/custom-docker-images/ — it appears here after Refresh.',
     'Folders with only a Dockerfile (no compose file) are listed but need a compose file to start here.',
@@ -1175,6 +1175,68 @@ async function loadComposeFromServer() {
 
 
 // ---------- Customs (~/custom-docker-images compose projects, in place) ----------
+let _customBrowsePath = null;
+
+async function openCustomBrowse() {
+  showModal('Browse for a compose folder', `
+    <p class="muted" style="margin-top:0">Navigate to a folder that contains a <code>docker-compose.yml</code> (or Dockerfile), then click <strong>Use this folder</strong>. It is registered in the Customs list and run in place — nothing is copied.</p>
+    <div class="mono" id="custom-browse-current" style="font-size:12px; margin-bottom:10px; word-break:break-all"></div>
+    <div id="custom-browse-note" class="field-hint" style="margin-bottom:8px"></div>
+    <div id="custom-browse-list" style="display:flex; flex-direction:column; gap:4px; max-height:320px; overflow:auto"></div>
+  `, `
+    <button class="btn btn-ghost" onclick="hideModal(true)">Cancel</button>
+    <button class="btn btn-primary" id="custom-browse-use" onclick="submitCustomBrowse()" disabled>Use this folder</button>
+  `, true);
+  let start = '/home/voidserver';
+  try {
+    const roots = (await api('/api/files/roots')).roots || [];
+    if (!roots.some(r => r.path === start)) start = (roots.find(r => r.path.startsWith('/home')) || roots[0] || {}).path || start;
+  } catch (e) {}
+  loadCustomBrowse(start);
+}
+
+async function loadCustomBrowse(path) {
+  const list = $('custom-browse-list'), cur = $('custom-browse-current'),
+        note = $('custom-browse-note'), useBtn = $('custom-browse-use');
+  if (!list) return;
+  list.innerHTML = '<div class="muted">Loading…</div>';
+  try {
+    const d = await api('/api/files/list?path=' + encodeURIComponent(path));
+    _customBrowsePath = d.path;
+    const items = d.items || [];
+    const eligible = items.some(i => !i.is_dir && /^(docker-compose|compose)\.ya?ml$/i.test(i.name) || !i.is_dir && i.name === 'Dockerfile');
+    if (cur) cur.textContent = d.path;
+    if (note) note.textContent = eligible ? '✓ docker-compose.yml / Dockerfile found here — ready to add.' : 'No docker-compose.yml or Dockerfile in this folder yet.';
+    if (useBtn) useBtn.disabled = !eligible;
+    const dirs = items.filter(i => i.is_dir);
+    list.innerHTML = `
+      ${d.parent ? `<button class="btn btn-ghost btn-small" style="justify-content:flex-start" onclick="loadCustomBrowse('${esc(d.parent)}')">↑ .. (parent)</button>` : ''}
+      ${dirs.map(i => `<button class="btn btn-ghost btn-small" style="justify-content:flex-start" onclick="loadCustomBrowse(decodeURIComponent('${encArg(i.path)}'))">▸ ${esc(i.name)}/</button>`).join('') || '<div class="muted">No subfolders.</div>'}`;
+  } catch (e) {
+    list.innerHTML = `<div class="form-error" style="display:block">${esc(e.message)}</div>`;
+    if (useBtn) useBtn.disabled = true;
+  }
+}
+
+async function submitCustomBrowse() {
+  if (!_customBrowsePath) return;
+  try {
+    const d = await api('/api/customs', { method: 'POST', body: JSON.stringify({ path: _customBrowsePath }) });
+    toast('Added: ' + ((d.custom && d.custom.name) || _customBrowsePath), 'success');
+    hideModal(true);
+    loadCustoms();
+  } catch (e) { toast('Add failed: ' + e.message, 'error'); }
+}
+
+async function removeCustom(slug) {
+  if (!confirm(`Remove "${slug}" from the Customs list? Files on disk are NOT deleted — it just stops showing here.`)) return;
+  try {
+    await api(`/api/customs/${encodeURIComponent(slug)}`, { method: 'DELETE', body: '{}' });
+    toast('Removed from Customs list', 'success');
+    loadCustoms();
+  } catch (e) { toast('Remove failed: ' + e.message, 'error'); }
+}
+
 async function loadCustoms() {
   const grid = $('customs-grid'), st = $('customs-status');
   if (!grid) return;
@@ -1223,7 +1285,8 @@ function customCard(c) {
         <button class="btn btn-small btn-ghost" onclick="customAction('${esc(c.slug)}','restart')">Restart</button>
         <button class="btn btn-small btn-ghost" onclick="customAction('${esc(c.slug)}','down')">Stop</button>
         <button class="btn btn-small btn-ghost" onclick="showCustomLogs('${esc(c.slug)}')">Logs</button>
-        ${firstPort ? `<button class="btn btn-small btn-secondary" onclick="openFilesAt(decodeURIComponent('${encArg(c.path)}'))">Files</button>` : `<button class="btn btn-small btn-ghost" onclick="openFilesAt(decodeURIComponent('${encArg(c.path)}'))">Files</button>`}
+        <button class="btn btn-small btn-ghost" onclick="openFilesAt(decodeURIComponent('${encArg(c.path)}'))">Files</button>
+        <button class="btn btn-small btn-ghost" onclick="removeCustom('${esc(c.slug)}')">Remove</button>
       </div>
     </div>`;
 }

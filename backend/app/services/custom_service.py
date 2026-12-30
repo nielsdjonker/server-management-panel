@@ -1,12 +1,17 @@
-"""Custom Docker Compose projects from ~/custom-docker-images/<name>/.
+"""Custom Docker Compose projects: ~/custom-docker-images/<name>/ plus
+folders browsed & registered from anywhere under the allowed roots.
 
 Unlike Apps (copies under data/apps), customs run **in place** in their
 own folder via `docker compose -p smp-custom-<slug>` — the folder is the
 source of truth, so edits/pulls there are picked up on the next start.
 """
+import json
+import os
 import re
 import subprocess
 from pathlib import Path
+
+from ..config import DATA_DIR
 from typing import Any, Dict, List
 
 CUSTOM_DIR = Path.home() / "custom-docker-images"
@@ -15,17 +20,6 @@ _SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
 def _project_name(slug: str) -> str:
     return "smp-custom-" + re.sub(r"[^a-z0-9_-]", "-", slug.lower()).strip("-")
-
-
-def _resolve(slug: str) -> Path:
-    if not _SLUG_RE.match(slug or ""):
-        raise ValueError("Invalid project name")
-    d = (CUSTOM_DIR / slug).resolve()
-    if CUSTOM_DIR.resolve() not in d.parents or d == CUSTOM_DIR.resolve():
-        raise ValueError("Invalid project path")
-    if not d.is_dir():
-        raise ValueError("Custom project not found")
-    return d
 
 
 def _compose_file(d: Path) -> Path:
@@ -109,28 +103,135 @@ def _container_status(d: Path, slug: str):
     return agg, containers
 
 
-def list_customs() -> List[Dict[str, Any]]:
-    out = []
-    if not CUSTOM_DIR.is_dir():
-        return out
+REGISTRY_FILE = DATA_DIR / "customs.json"
+
+
+def _load_registry() -> Dict[str, Any]:
     try:
-        children = sorted([c for c in CUSTOM_DIR.iterdir() if c.is_dir()], key=lambda x: x.name.lower())
+        data = json.loads(REGISTRY_FILE.read_text())
+        if isinstance(data, dict):
+            return {"added_paths": list(data.get("added_paths") or []),
+                    "hidden_slugs": list(data.get("hidden_slugs") or [])}
+    except Exception:
+        pass
+    return {"added_paths": [], "hidden_slugs": []}
+
+
+def _save_registry(reg: Dict[str, Any]):
+    REGISTRY_FILE.parent.mkdir(parents=True, exist_ok=True)
+    REGISTRY_FILE.write_text(json.dumps(reg, indent=2))
+    try:
+        os.chmod(REGISTRY_FILE, 0o600)
     except OSError:
-        return out
-    for d in children:
+        pass
+
+
+def _entry_for(d: Path, slug: str, source: str) -> Dict[str, Any]:
+    name, desc = _title_desc(d, slug)
+    status, containers = _container_status(d, slug)
+    return {
+        "slug": slug, "name": name, "description": desc,
+        "path": str(d), "source": source,
+        "has_compose": _compose_file(d).exists(),
+        "has_dockerfile": (d / "Dockerfile").exists(),
+        "status": status, "containers": containers,
+        "project": _project_name(slug),
+    }
+
+
+def list_customs() -> List[Dict[str, Any]]:
+    reg = _load_registry()
+    hidden = set(reg["hidden_slugs"])
+    out: List[Dict[str, Any]] = []
+    used_slugs = set()
+
+    def _unique_slug(base: str) -> str:
+        slug = re.sub(r"[^A-Za-z0-9_.-]", "-", base).strip("-") or "project"
+        cand, n = slug, 2
+        while cand in used_slugs:
+            cand = f"{slug}-{n}"
+            n += 1
+        used_slugs.add(cand)
+        return cand
+
+    # Standard folder: ~/custom-docker-images/<name>/
+    if CUSTOM_DIR.is_dir():
+        try:
+            children = sorted([c for c in CUSTOM_DIR.iterdir() if c.is_dir()], key=lambda x: x.name.lower())
+        except OSError:
+            children = []
+        for d in children:
+            slug = d.name
+            if slug in hidden:
+                continue
+            if not (_compose_file(d).exists() or (d / "Dockerfile").exists()):
+                continue
+            used_slugs.add(slug)
+            out.append(_entry_for(d, slug, "folder"))
+    # Browsed/registered folders anywhere under the allowed file roots
+    for raw in reg["added_paths"]:
+        try:
+            d = Path(raw).resolve()
+        except Exception:
+            continue
+        if not d.is_dir() or any(str(d) == e["path"] for e in out):
+            continue
         if not (_compose_file(d).exists() or (d / "Dockerfile").exists()):
             continue
-        slug = d.name
-        name, desc = _title_desc(d, slug)
-        status, containers = _container_status(d, slug)
-        out.append({
-            "slug": slug, "name": name, "description": desc,
-            "path": str(d), "has_compose": _compose_file(d).exists(),
-            "has_dockerfile": (d / "Dockerfile").exists(),
-            "status": status, "containers": containers,
-            "project": _project_name(slug),
-        })
+        out.append(_entry_for(d, _unique_slug(d.name), "custom"))
     return out
+
+
+def _resolve_entry(slug: str) -> Path:
+    for e in list_customs():
+        if e["slug"] == slug:
+            return Path(e["path"])
+    raise ValueError("Custom project not found")
+
+
+def _resolve(slug: str) -> Path:
+    return _resolve_entry(slug)
+
+
+def add_custom(path_str: str) -> Dict[str, Any]:
+    from . import files_service
+    resolved = files_service._resolve(path_str)  # enforces allowed roots
+    if not resolved.is_dir():
+        raise ValueError("Folder does not exist")
+    if not (_compose_file(resolved).exists() or (resolved / "Dockerfile").exists()):
+        raise ValueError("This folder has no docker-compose.yml or Dockerfile")
+    reg = _load_registry()
+    sp = str(resolved)
+    # Inside the standard folder? Just un-hide it.
+    try:
+        rel = resolved.relative_to(CUSTOM_DIR.resolve())
+        slug0 = rel.parts[0] if rel.parts else ""
+    except Exception:
+        slug0 = ""
+    if slug0 and slug0 in reg["hidden_slugs"]:
+        reg["hidden_slugs"] = [s for s in reg["hidden_slugs"] if s != slug0]
+        _save_registry(reg)
+    elif sp not in reg["added_paths"]:
+        reg["added_paths"].append(sp)
+        _save_registry(reg)
+    for e in list_customs():
+        if e["path"] == sp:
+            return e
+    raise RuntimeError("Folder added but could not be listed")
+
+
+def remove_custom(slug: str) -> Dict[str, Any]:
+    entry = next((e for e in list_customs() if e["slug"] == slug), None)
+    if not entry:
+        raise ValueError("Custom project not found")
+    reg = _load_registry()
+    if entry.get("source") == "folder":
+        if slug not in reg["hidden_slugs"]:
+            reg["hidden_slugs"].append(slug)
+    else:
+        reg["added_paths"] = [p for p in reg["added_paths"] if p != entry["path"]]
+    _save_registry(reg)
+    return {"ok": True, "removed": slug}
 
 
 def custom_action(slug: str, action: str) -> Dict[str, Any]:
