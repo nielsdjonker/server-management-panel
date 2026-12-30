@@ -676,10 +676,7 @@ function containerCard(c) {
         <button class="btn btn-small btn-secondary" onclick="containerAction('${esc(c.name)}','start')">Start</button>
         <button class="btn btn-small btn-ghost" onclick="containerAction('${esc(c.name)}','restart')">Restart</button>
         <button class="btn btn-small btn-ghost" onclick="containerAction('${esc(c.name)}','stop')">Stop</button>
-        <button class="btn btn-small btn-ghost" onclick="showContainerLogs('${esc(c.name)}')">Logs</button>
-        <button class="btn btn-small btn-secondary" onclick="openEditContainer('${esc(c.name)}')">Edit</button>
-        <button class="btn btn-small btn-ghost" onclick="saveContainerAsTemplate('${esc(c.name)}')">Template</button>
-        <button class="btn btn-small btn-danger" onclick="containerAction('${esc(c.name)}','remove')">Remove</button>
+        <button class="btn btn-small btn-ghost" onclick="openContainerManage('${esc(c.name)}')">Manage</button>
       </div>
     </div>
   `;
@@ -1292,9 +1289,9 @@ async function loadCustoms() {
 
 function customCard(c) {
   const icon = (c.name || 'C').slice(0, 1).toUpperCase();
-  const badge = c.status === 'running' ? '<span class="badge badge-green">Running</span>'
-    : c.status === 'partial' ? '<span class="badge badge-yellow">Partial</span>'
-    : '<span class="badge badge-gray">Stopped</span>';
+  const badge = c.status === 'running' ? '<span class="badge badge-green"><span class="status-dot running"></span>Running</span>'
+    : c.status === 'partial' ? '<span class="badge badge-yellow"><span class="status-dot partial"></span>Partial</span>'
+    : `<span class="badge badge-gray"><span class="status-dot stopped"></span>${esc(c.status || 'Stopped')}</span>`;
   const ports = (c.containers || []).map(x => x.ports).filter(Boolean).join(', ');
   const firstPort = (ports.match(/:(\d+)\s*(?:->|$)/) || [])[1];
   const desc = (c.containers && c.containers[0] && c.containers[0].status_text) || c.description || 'Custom Docker Compose project';
@@ -1323,10 +1320,7 @@ function customCard(c) {
         <button class="btn btn-small btn-secondary" onclick="customAction('${esc(c.slug)}','up')">Start</button>
         <button class="btn btn-small btn-ghost" onclick="customAction('${esc(c.slug)}','restart')">Restart</button>
         <button class="btn btn-small btn-ghost" onclick="customAction('${esc(c.slug)}','down')">Stop</button>
-        <button class="btn btn-small btn-ghost" onclick="showCustomLogs('${esc(c.slug)}')">Logs</button>
-        ${c.has_compose ? `<button class="btn btn-small btn-secondary" onclick="openCustomCompose('${esc(c.slug)}')">Edit</button>` : ''}
-        <button class="btn btn-small btn-ghost" onclick="customAction('${esc(c.slug)}','rebuild')" title="Rebuild the image and recreate containers (compose up -d --build)">Rebuild &amp; restart</button>
-        <button class="btn btn-small btn-danger" onclick="removeCustom('${esc(c.slug)}')">Remove</button>
+        <button class="btn btn-small btn-ghost" onclick="openCustomManage('${esc(c.slug)}')">Manage</button>
       </div>
     </div>`;
 }
@@ -1341,6 +1335,34 @@ async function customAction(slug, action) {
 }
 
 let _customEdit = null;
+async function openCustomManage(slug) {
+  try {
+    const d = await api('/api/customs');
+    const c = (d.customs || []).find(x => x.slug === slug);
+    if (!c) { toast('Custom project not found', 'error'); return; }
+    _customEdit = c.has_compose ? { slug, path: c.path + '/' + c.compose_file, name: c.name } : null;
+    let composeHtml = '';
+    if (c.has_compose) {
+      const f = await api('/api/files/read?path=' + encodeURIComponent(c.path + '/' + c.compose_file));
+      composeHtml = `
+      <div class="field">
+        <span>${esc(c.compose_file)} — ${esc(c.path)}</span>
+        <textarea id="custom-compose-editor" class="code-editor" style="min-height:300px">${esc(f.content || '')}</textarea>
+        <div class="field-hint">Changes are written to the project's own folder. Save, rebuild &amp; restart rebuilds and recreates the containers.</div>
+      </div>`;
+    } else {
+      composeHtml = `<div class="notice notice-warn">This folder has no docker-compose.yml yet — add one via Files (open the folder), then it can be started here.</div>`;
+    }
+    showModal(`Manage: ${esc(c.name)}`, composeHtml, `
+      <button class="btn btn-danger" onclick="removeCustom('${esc(c.slug)}')">Remove</button>
+      <div style="flex:1"></div>
+      <button class="btn btn-ghost" onclick="showCustomLogs('${esc(c.slug)}')">Logs</button>
+      <button class="btn btn-ghost" onclick="customAction('${esc(c.slug)}','rebuild')">Rebuild &amp; restart</button>
+      ${c.has_compose ? `<button class="btn btn-primary" onclick="saveCustomCompose()">Save, rebuild &amp; restart</button>` : `
+      <button class="btn btn-ghost" onclick="openFilesAt(decodeURIComponent('${encArg(c.path)}'))">Open in Files</button>`}
+    `, true);
+  } catch (e) { toast('Could not open manage: ' + e.message, 'error'); }
+}
 async function openCustomCompose(slug) {
   try {
     const d = await api('/api/customs');
@@ -1413,12 +1435,13 @@ async function loadDocker() {
 
 function containerStateBadge(stateStr) {
   const s = (stateStr || '').toLowerCase();
-  if (s === 'running') return '<span class="badge badge-green">Running</span>';
-  if (s === 'exited') return '<span class="badge badge-gray">Exited</span>';
-  if (s === 'paused') return '<span class="badge badge-yellow">Paused</span>';
-  if (s === 'created') return '<span class="badge badge-blue">Created</span>';
-  if (s === 'restarting') return '<span class="badge badge-yellow">Restarting</span>';
-  return `<span class="badge badge-gray">${esc(stateStr || 'unknown')}</span>`;
+  const dot = cls => `<span class="status-dot ${cls}"></span>`;
+  if (s === 'running') return `<span class="badge badge-green">${dot('running')}Running</span>`;
+  if (s === 'exited') return `<span class="badge badge-gray">${dot('stopped')}Exited</span>`;
+  if (s === 'paused') return `<span class="badge badge-yellow">${dot('partial')}Paused</span>`;
+  if (s === 'created') return `<span class="badge badge-blue">${dot('stopped')}Created</span>`;
+  if (s === 'restarting') return `<span class="badge badge-yellow">${dot('partial')}Restarting</span>`;
+  return `<span class="badge badge-gray">${dot('stopped')}${esc(stateStr || 'unknown')}</span>`;
 }
 
 function renderImages(images) {
@@ -1439,6 +1462,24 @@ function renderImages(images) {
       </td>
     </tr>
   `).join('');
+}
+
+function openContainerManage(name) {
+  const c = (state.containers || []).find(x => x.name === name) || {};
+  showModal(`Manage: ${esc(name)}`, `
+    <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:16px;">
+      ${containerStateBadge(c.state || '')}
+      <span class="badge badge-gray">${esc(c.image || '-')}</span>
+      <span class="badge badge-gray">Ports ${esc(c.ports || '-')}</span>
+    </div>
+    <div class="field-hint" style="margin-top:0">Logs, edit/recreate config, save as template, or remove this container. Config changes recreate the container (brief restart); bind mounts and named volumes keep their data.</div>
+  `, `
+    <button class="btn btn-danger" onclick="containerAction('${esc(name)}','remove')">Remove</button>
+    <div style="flex:1"></div>
+    <button class="btn btn-ghost" onclick="showContainerLogs('${esc(name)}')">Logs</button>
+    <button class="btn btn-ghost" onclick="saveContainerAsTemplate('${esc(name)}')">Template</button>
+    <button class="btn btn-secondary" onclick="openEditContainer('${esc(name)}')">Edit</button>
+  `);
 }
 
 async function containerAction(name, action) {
