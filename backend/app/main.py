@@ -11,7 +11,7 @@ from .routers import auth, system, docker, vms, apps, files as files_router, ter
 BASE_DIR = Path(__file__).resolve().parent
 FRONTEND_DIR = BASE_DIR.parent.parent / "frontend"
 
-app = FastAPI(title="VoidServer Panel", version="1.1")  # keep in sync with config.PANEL_VERSION
+app = FastAPI(title="VoidServer Panel", version="1.2")  # keep in sync with config.PANEL_VERSION
 
 app.add_middleware(
     CORSMiddleware,
