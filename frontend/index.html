@@ -99,6 +99,10 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2l9 4.5v11L12 22l-9-4.5v-11L12 2z"/><path d="M12 22v-11"/><path d="M21 6.5l-9 4.5-9-4.5"/></svg>
             <span>Apps</span>
           </button>
+          <button class="nav-item" data-page="customs">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m12 2 9 4.9v10.2L12 22l-9-4.9V6.9L12 2z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+            <span>Customs</span>
+          </button>
           <button class="nav-item" data-page="vms">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
             <span>Virtual Machines</span>
@@ -373,6 +377,20 @@
           </section>
 
           
+
+          <!-- CUSTOMS -->
+          <section id="page-customs" class="page">
+            <div class="page-header-row">
+              <div>
+                <p class="muted">Your own Docker Compose projects from <code>~/custom-docker-images/</code> — run in place, managed here (not copies).</p>
+              </div>
+              <div class="row-actions">
+                <button class="btn btn-ghost" onclick="loadCustoms()">Refresh</button>
+              </div>
+            </div>
+            <div id="customs-status" class="muted" style="margin-bottom:12px; font-size:13px">Loading custom projects…</div>
+            <div id="customs-grid" class="cards-grid"></div>
+          </section>
 
           <!-- VMS -->
           <section id="page-vms" class="page">
@@ -925,6 +943,6 @@
     <div id="toast-container" class="toast-container"></div>
   </div>
 
-  <script src="/static/js/app.js?v=63"></script>
+  <script src="/static/js/app.js?v=65"></script>
 </body>
 </html>

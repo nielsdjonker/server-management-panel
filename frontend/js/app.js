@@ -11,6 +11,12 @@ const state = {
   appsFilter: 'all',
   containers: [],
   images: [],
+  customs: [
+    'Customs run in place from ~/custom-docker-images/<name>/ via docker compose -p smp-custom-<name> — unlike Apps, nothing is copied into data/apps.',
+    'Start = compose up -d --build in that folder; Stop/Restart/Logs work like other containers.',
+    'Add a project by dropping a folder with docker-compose.yml into ~/custom-docker-images/ — it appears here after Refresh.',
+    'Folders with only a Dockerfile (no compose file) are listed but need a compose file to start here.',
+  ],
   vms: [],
   services: [],
   currentPath: null,
@@ -18,7 +24,7 @@ const state = {
 
 // ---------- Remember where the user was (survives refresh) ----------
 const UI_STATE_KEY = 'panel.ui.v1';
-const VALID_PAGES = ['dashboard','apps','proxy','vpn','vms','files','schedules','firewall','servers','terminal','settings'];
+const VALID_PAGES = ['dashboard','apps','customs','proxy','vpn','vms','files','schedules','firewall','servers','terminal','settings'];
 function loadUiState() {
   try { return JSON.parse(localStorage.getItem(UI_STATE_KEY) || '{}') || {}; } catch { return {}; }
 }
@@ -234,6 +240,7 @@ async function submitChangePassword(required) {
 const pageMeta = {
   dashboard: { title: 'Dashboard', sub: 'Overview of your server' },
   apps: { title: 'Apps', sub: 'Websites, game servers & Docker containers' },
+  customs: { title: 'Customs', sub: 'Your Docker Compose projects (~/custom-docker-images)' },
   vms: { title: 'Virtual Machines', sub: 'KVM/libvirt virtual machines' },
   proxy: { title: 'Proxy (domains)', sub: 'Traefik reverse proxy: domains/IPs → backends' },
   files: { title: 'Files', sub: 'Browse and manage server files' },
@@ -350,6 +357,7 @@ function navigate(page) {
   // load page
   if (page === 'dashboard') loadDashboard();
   if (page === 'apps') { loadApps(); loadDocker(); startAppsStatsPolling(); }
+  if (page === 'customs') loadCustoms();
   if (page === 'vms') loadVMs();
   if (page === 'proxy') loadProxy();
   if (page === 'vpn') loadVPN();
@@ -1052,10 +1060,6 @@ function renderCreateExtraFields() {
     html = `
       <label class="field"><span>Cloudflare Tunnel token</span><input type="password" id="new-app-tunnel-token" placeholder="Paste connector token from Zero Trust -> Networks -> Tunnels" autocomplete="off" />
       <div class="field-hint">Stored in this app's docker-compose.yml (edit it later via Manage). Routes/hostnames are configured in the Cloudflare dashboard.</div></label>`;
-  } else if (id === 'folder:minecraft-panel') {
-    html = `
-      <label class="field"><span>CurseForge API key (optional)</span><input type="password" id="new-app-cfkey" placeholder="Free key from console.curseforge.com" autocomplete="off" />
-      <div class="field-hint">Enables the CurseForge tab in the Minecraft Panel Mod Center. Stored in this app's docker-compose.yml.</div></label>`;
   } else if (id === 'rust') {
     html = `
       <label class="field"><span>RCON password (optional)</span><input type="text" id="new-app-rconpass" placeholder="Leave empty to auto-generate" />
@@ -1115,7 +1119,6 @@ async function submitCreateApp() {
   const dbpass = $('new-app-dbpass'); if (dbpass) body.db_pass = dbpass.value.trim();
   const rconpass = $('new-app-rconpass'); if (rconpass) body.rcon_pass = rconpass.value.trim();
   const tt = $('new-app-tunnel-token'); if (tt) body.tunnel_token = tt.value.trim();
-  const cfk = $('new-app-cfkey'); if (cfk) body.curseforge_key = cfk.value.trim();
   const share = $('new-app-share'); if (share) body.share_name = share.value.trim();
   const smbUser = $('new-app-smb-user'); if (smbUser) body.smb_user = smbUser.value.trim();
   const smbPass = $('new-app-smb-pass'); if (smbPass) body.smb_pass = smbPass.value.trim();
@@ -1169,6 +1172,77 @@ async function loadComposeFromServer() {
   }
 }
 
+
+
+// ---------- Customs (~/custom-docker-images compose projects, in place) ----------
+async function loadCustoms() {
+  const grid = $('customs-grid'), st = $('customs-status');
+  if (!grid) return;
+  try {
+    const d = await api('/api/customs');
+    const items = d.customs || [];
+    if (st) st.textContent = items.length ? `${items.length} custom project(s) — running in place from ~/custom-docker-images/` : 'No custom compose folders found yet.';
+    grid.innerHTML = items.length ? items.map(customCard).join('') : `
+      <div class="empty-state">
+        <div class="empty-icon">▣</div>
+        <h3>No custom projects yet</h3>
+        <p class="muted">Drop a folder with a <code>docker-compose.yml</code> into <code>~/custom-docker-images/&lt;name&gt;/</code> on the server, then Refresh — it shows up here ready to Start.</p>
+      </div>`;
+  } catch (e) {
+    if (st) st.textContent = 'Could not load customs: ' + e.message;
+  }
+}
+
+function customCard(c) {
+  const icon = (c.name || 'C').slice(0, 1).toUpperCase();
+  const badge = c.status === 'running' ? '<span class="badge badge-green">Running</span>'
+    : c.status === 'partial' ? '<span class="badge badge-yellow">Partial</span>'
+    : '<span class="badge badge-gray">Stopped</span>';
+  const ports = (c.containers || []).map(x => x.ports).filter(Boolean).join(', ');
+  const firstPort = (ports.match(/:(\d+)\s*(?:->|$)/) || [])[1];
+  return `
+    <div class="app-card">
+      <div class="app-card-top">
+        <div class="app-card-title">
+          <div class="app-icon">${esc(icon)}</div>
+          <div>
+            <h4>${esc(c.name)}</h4>
+            <div class="app-meta mono" style="font-size:11px">${esc(c.path)}</div>
+          </div>
+        </div>
+        ${badge}
+      </div>
+      <div class="app-card-desc">${esc(c.description || 'Custom Docker Compose project')}</div>
+      <div class="app-card-info">
+        <span>Project: <span class="mono">${esc(c.project)}</span></span>
+        ${ports ? `<span>Ports: <span class="mono">${esc(ports)}</span></span>` : ''}
+        ${!c.has_compose ? '<span class="badge badge-yellow">Dockerfile only — add docker-compose.yml to start</span>' : ''}
+      </div>
+      <div class="app-card-actions">
+        <button class="btn btn-small btn-secondary" onclick="customAction('${esc(c.slug)}','up')">Start</button>
+        <button class="btn btn-small btn-ghost" onclick="customAction('${esc(c.slug)}','restart')">Restart</button>
+        <button class="btn btn-small btn-ghost" onclick="customAction('${esc(c.slug)}','down')">Stop</button>
+        <button class="btn btn-small btn-ghost" onclick="showCustomLogs('${esc(c.slug)}')">Logs</button>
+        ${firstPort ? `<button class="btn btn-small btn-secondary" onclick="openFilesAt(decodeURIComponent('${encArg(c.path)}'))">Files</button>` : `<button class="btn btn-small btn-ghost" onclick="openFilesAt(decodeURIComponent('${encArg(c.path)}'))">Files</button>`}
+      </div>
+    </div>`;
+}
+
+async function customAction(slug, action) {
+  try {
+    toast(`${action} custom project ${slug}…`);
+    await api(`/api/customs/${encodeURIComponent(slug)}/action`, { method: 'POST', body: JSON.stringify({ action }) });
+    toast(`Custom project ${slug}: ${action} OK`, 'success');
+    loadCustoms();
+  } catch (e) { toast('Failed: ' + e.message, 'error'); }
+}
+
+async function showCustomLogs(slug) {
+  try {
+    const d = await api(`/api/customs/${encodeURIComponent(slug)}/logs?tail=300`);
+    showLogsModal(slug, d.logs || '(no logs)');
+  } catch (e) { toast('Failed to load logs: ' + e.message, 'error'); }
+}
 
 // ---------- Docker ----------
 async function loadDocker() {

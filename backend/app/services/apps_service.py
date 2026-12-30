@@ -10,9 +10,8 @@ from typing import Dict, Any, List, Optional
 from ..config import APPS_DIR, DATA_DIR
 
 CUSTOM_TEMPLATES_FILE = DATA_DIR / "custom-templates.json"
-# User-provided Docker projects live here, one folder per image; every
-# folder with a Dockerfile and/or docker-compose.yml auto-appears as a
-# Docker preset in the New App popup (id "folder:<slug>").
+# User-provided Docker projects live here, one folder per project; the
+# Customs page (customs service) runs them in place via Docker Compose.
 CUSTOM_IMAGES_DIR = Path.home() / "custom-docker-images"
 
 # App metadata stored as APPS_DIR/<name>/app.json
@@ -198,42 +197,8 @@ def create_app(spec: Dict[str, Any]):
         "created_by": "server-panel",
     }
 
-    # Build template (folder preset, saved custom template, or built-in)
-    _folder_src = None
-    if isinstance(template, str) and template.startswith("folder:"):
-        _slug = template.split(":", 1)[1]
-        if not re.match(r"^[A-Za-z0-9_.-]+$", _slug or ""):
-            raise ValueError("Invalid custom folder preset")
-        _folder_src = CUSTOM_IMAGES_DIR / _slug
-        if not _folder_src.is_dir():
-            raise ValueError(f"Custom folder preset not found: {_slug}")
-    if _folder_src is not None:
-        import shutil as _shutil
-        _shutil.copytree(_folder_src, p, dirs_exist_ok=True,
-                         ignore=_shutil.ignore_patterns(".git", "__pycache__", "node_modules", ".venv"))
-        _existing = p / "docker-compose.yml"
-        if _existing.exists():
-            compose = _folder_compose_transform(_existing.read_text(errors="ignore"), name, port, spec)
-            _existing.write_text(compose)
-        else:
-            _expose = 80
-            _df = p / "Dockerfile"
-            if _df.exists():
-                _m = re.search(r"(?mi)^EXPOSE\s+(\d+)", _df.read_text(errors="ignore"))
-                if _m:
-                    _expose = int(_m.group(1))
-            compose = f"""services:
-  app:
-    build: .
-    image: smp-{name}:latest
-    container_name: app-{name}
-    ports:
-      - "{port}:{_expose}"
-    restart: unless-stopped
-"""
-            _existing.write_text(compose)
-        files = {}
-    elif isinstance(template, str) and template.startswith("custom:"):
+    # Build template (saved custom template or built-in)
+    if isinstance(template, str) and template.startswith("custom:"):
         ct = _custom_template_by_id(template)
         if not ct:
             raise ValueError(f"Custom template not found: {template}")
@@ -1269,70 +1234,6 @@ def get_logs(name: str, tail: int = 200):
     return {"logs": text[-200000:]}
 
 
-def _folder_compose_transform(text: str, app_name: str, port: int, spec: Dict[str, Any]) -> str:
-    """Adapt a user compose file for a panel-managed instance."""
-    # Container name + built image tag follow the panel app naming.
-    text = re.sub(r"(?m)^([ \t]*container_name:\s*)\S+", rf"\g<1>app-{app_name}", text, count=1)
-    if "build:" in text:
-        text = re.sub(r"(?m)^([ \t]*image:\s*)\S+", rf"\g<1>smp-{app_name}:latest", text, count=1)
-    # First published port mapping -> chosen app port (host side).
-    m = re.search(r"(?m)^([ \t]*-\s*[\"']?)(\d+):(\d+)", text)
-    if m:
-        text = text[:m.start()] + f"{m.group(1)}{port}:{m.group(3)}" + text[m.end():]
-    # Named volumes under /data become bind mounts inside the app folder
-    # (so backups/Files see them like every other app).
-    text = re.sub(r"(?m)^([ \t]*-\s*)([A-Za-z0-9_.-]+):(/data)(\b)", r"\g<1>./\g<2>:\g<3>\g<4>", text)
-    # Optional CurseForge key for the minecraft-panel folder preset.
-    cf_key = str(spec.get("curseforge_key") or "")
-    if cf_key:
-        text = text.replace("${CURSEFORGE_API_KEY:-}", cf_key).replace("${CURSEFORGE_API_KEY}", cf_key)
-    return text
-
-
-def _discover_folder_templates():
-    out = []
-    base = CUSTOM_IMAGES_DIR
-    if not base.is_dir():
-        return out
-    try:
-        children = sorted([c for c in base.iterdir() if c.is_dir()], key=lambda x: x.name.lower())
-    except OSError:
-        return out
-    for child in children:
-        if not ((child / "Dockerfile").exists() or (child / "docker-compose.yml").exists()):
-            continue
-        slug = child.name
-        name = slug.replace("-", " ").replace("_", " ").title()
-        desc = "Custom Docker image from ~/custom-docker-images/" + slug + " (copied into the new app on creation)."
-        readme = child / "README.md"
-        if readme.exists():
-            try:
-                para = []
-                for line in readme.read_text(errors="ignore").splitlines():
-                    s = line.strip()
-                    if s.startswith("# "):
-                        name = s[2:].strip() or name
-                        continue
-                    if not s:
-                        if para:
-                            break
-                        continue
-                    if s.startswith("#"):
-                        if para:
-                            break
-                        continue
-                    para.append(s)
-                    if len(" ".join(para)) >= 160:
-                        break
-                if para:
-                    desc = (" ".join(para))[:180].rstrip()
-                    desc = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", desc).replace("**", "")
-            except OSError:
-                pass
-        out.append({"id": f"folder:{slug}", "kind": "docker", "name": name, "description": desc})
-    return out
-
-
 def list_templates():
     return [
         {"id": "static-html", "kind": "website", "name": "Static HTML (Nginx)", "description": "Simple static website served by Nginx. Great for a home page or landing page."},
@@ -1361,4 +1262,4 @@ def list_templates():
         {"id": "rust", "kind": "game", "name": "Rust", "description": "Rust dedicated server (didstopia image, installs on startup). RCON password generated into the compose file; game/query/RCON ports are app port/+1/+2."},
         {"id": "crafty-controller", "kind": "game", "name": "Crafty Controller (Minecraft manager)", "description": "Web panel to create/manage Minecraft Java+Bedrock servers (setup wizard in Crafty itself). Panel on the app port (HTTPS, self-signed); Minecraft servers use ports 25500-25600."},
         {"id": "terraria", "kind": "game", "name": "Terraria", "description": "Terraria vanilla server (ryshe image). First start auto-creates a medium world; edit the command in the compose file for size/password."},
-    ] + _discover_folder_templates() + list_custom_templates()
+    ] + list_custom_templates()

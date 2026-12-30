@@ -138,9 +138,6 @@ One-click templates — each app gets its own folder under
   Crafty Controller (Minecraft server manager panel)
   generic SteamCMD
 - **Docker / infrastructure:** Traefik Proxy, Samba file server,
-  plus any folders you drop in `~/custom-docker-images/<name>/`
-  (Dockerfile and/or compose) — they auto-appear here as presets
-  (copied into the new app with port/container-name/volume adapted),
   AdGuard Home (DNS), Watchtower (auto-updates), WG-Easy (WireGuard VPN),
   Cloudflare Tunnel (publish services via tunnel token, no open ports)
 - **Import compose:** paste a `docker-compose.yml`, upload a `.yml` from your
@@ -364,6 +361,14 @@ a pairing token), register workers by URL + token, then switch servers
 from the top-bar selector — the master proxies API calls to the worker
 (workers also remain fully usable standalone). Terminal and VM console
 are not proxied; open that server's own panel for those.
+
+### Customs (your own compose projects)
+Folders in `~/custom-docker-images/<name>/` with a
+`docker-compose.yml` appear on the **Customs** page and run **in
+place** (`docker compose -p smp-custom-<name> up -d --build` in that
+folder) with Start/Stop/Restart/Logs — unlike Apps, nothing is copied
+into `data/apps/`, so edits and data stay in your folder. Folders with
+only a Dockerfile are listed but need a compose file to start here.
 
 ### VPN (WG-Easy)
 Optional WireGuard VPN, integrated into this panel: the **VPN page**
