@@ -1,4 +1,4 @@
-# Server Management Panel v1.2 (SMP)
+# Server Management Panel v1.3 (SMP)
 
 ![release](https://img.shields.io/github/v/release/nielsdjonker/server-management-panel) ![license](https://img.shields.io/github/license/nielsdjonker/server-management-panel)
 

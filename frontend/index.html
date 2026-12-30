@@ -624,6 +624,9 @@
             <div class="panel">
               <div class="panel-header">
                 <div><h3>Firewall rules</h3><p class="muted" id="fw-rules-sub">-</p></div>
+                <div class="row-actions">
+                  <input type="text" id="fw-rule-filter" class="input-inline" placeholder="Find rule: port, action, from, comment…" oninput="filterFirewallRules()" onkeydown="if(event.key==='Escape'){this.value='';filterFirewallRules();}" />
+                </div>
               </div>
               <div class="panel-body table-wrap">
                 <table class="data-table" id="fw-rules-table">
@@ -922,6 +925,6 @@
     <div id="toast-container" class="toast-container"></div>
   </div>
 
-  <script src="/static/js/app.js?v=61"></script>
+  <script src="/static/js/app.js?v=62"></script>
 </body>
 </html>

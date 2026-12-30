@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  Server Management Panel v1.2 (SMP) - Installer
+#  Server Management Panel v1.3 (SMP) - Installer
 # -----------------------------------------------------------------------------
 #  Installs everything the panel needs on a clean Ubuntu Server and starts it:
 #    * Python virtualenv + panel dependencies (FastAPI/Uvicorn)
@@ -21,7 +21,7 @@
 # =============================================================================
 set -euo pipefail
 
-PANEL_NAME="Server Management Panel v1.2 (SMP)"
+PANEL_NAME="Server Management Panel v1.3 (SMP)"
 PANEL_PORT="${PANEL_PORT:-8443}"
 PANEL_HOST="${PANEL_HOST:-0.0.0.0}"
 # Who the panel service should run as: the user who invoked sudo, else $USER
@@ -36,7 +36,7 @@ SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURC
 SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
 SERVICE_NAME="server-panel"
 
-log()  { printf '\n\033[1;34m== SMP v1.2 ==\033[0m [+%s] %s\n' "$(fmt_duration $(( SECONDS - START_TS )))" "$*"; }
+log()  { printf '\n\033[1;34m== SMP v1.3 ==\033[0m [+%s] %s\n' "$(fmt_duration $(( SECONDS - START_TS )))" "$*"; }
 warn() { printf '\033[1;33m[warn]\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31m[error]\033[0m %s\n' "$*" >&2; exit 1; }
 
@@ -400,7 +400,7 @@ log "Installing systemd service ($SERVICE_NAME)..."
 UNIT_TMP="$(mktemp)"
 cat > "$UNIT_TMP" <<EOF
 [Unit]
-Description=Server Management Panel v1.2 (SMP)
+Description=Server Management Panel v1.3 (SMP)
 After=network.target docker.service libvirtd.service
 Wants=docker.service libvirtd.service
 

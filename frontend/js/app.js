@@ -3267,15 +3267,35 @@ function fwActionBadge(action) {
   return `<span class="badge badge-gray">${esc(a)}</span>`;
 }
 
+let _fwRuleFilter = '';
+function filterFirewallRules() {
+  const inp = $('fw-rule-filter');
+  _fwRuleFilter = inp ? inp.value.trim().toLowerCase() : '';
+  renderFirewallRules();
+}
+
 function renderFirewallRules() {
   const tbodyEl = $('fw-rules-table');
   if (!tbodyEl) return;
   const tbody = tbodyEl.querySelector('tbody');
+  const terms = _fwRuleFilter ? _fwRuleFilter.split(/\s+/).filter(Boolean) : [];
+  const shown = terms.length
+    ? _fwRules.filter(r => {
+        const hay = [r.num, r.to, r.action, r.from, r.comment || '', r.direction || ''].join(' ').toLowerCase();
+        return terms.every(term => hay.includes(term));
+      })
+    : _fwRules;
+  const sub = $('fw-rules-sub');
+  if (sub && terms.length) sub.textContent = `${shown.length} of ${_fwRules.length} rule(s) matching “${_fwRuleFilter}”`;
   if (!_fwRules.length) {
     tbody.innerHTML = '<tr><td colspan="6" class="table-empty">No firewall rules. Open a port above to create one.</td></tr>';
     return;
   }
-  tbody.innerHTML = _fwRules.map(r => `
+  if (!shown.length) {
+    tbody.innerHTML = `<tr><td colspan="6" class="table-empty">No rules match “${esc(_fwRuleFilter)}”. <button class="btn btn-small btn-ghost" onclick="document.querySelector('#fw-rule-filter').value='';filterFirewallRules();">Clear filter</button></td></tr>`;
+    return;
+  }
+  tbody.innerHTML = shown.map(r => `
     <tr>
       <td class="mono">${esc(r.num)}</td>
       <td class="mono" style="font-size:12px;">${esc(r.to)} <span class="muted">(${esc((r.direction || '').toLowerCase())})</span></td>
