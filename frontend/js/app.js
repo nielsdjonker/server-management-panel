@@ -942,6 +942,7 @@ async function openCreateAppModal() {
   const web = templatesCache.filter(t => t.kind === 'website');
   const game = templatesCache.filter(t => t.kind === 'game');
   const docker = templatesCache.filter(t => t.kind === 'docker');
+  const customs = templatesCache.filter(t => t.kind === 'custom');
   const renderTpl = (t) => `
     <div class="template-option" data-template="${esc(t.id)}" data-kind="${esc(t.kind)}" onclick="selectTemplate(this)">
       <span class="t-name">${esc(t.name)}</span>
@@ -961,6 +962,7 @@ async function openCreateAppModal() {
         <button type="button" class="tab active" id="create-kind-website" onclick="setCreateKind('website')">Website</button>
         <button type="button" class="tab" id="create-kind-game" onclick="setCreateKind('game')">Game server</button>
         <button type="button" class="tab" id="create-kind-docker" onclick="setCreateKind('docker')">Docker</button>
+        <button type="button" class="tab" id="create-kind-customs" onclick="setCreateKind('customs')">Customs</button>
         <button type="button" class="tab" id="create-kind-import" onclick="setCreateKind('import')">compose.yml</button>
       </div>
     </div>
@@ -996,6 +998,11 @@ async function openCreateAppModal() {
       <div class="field"><span>Docker / infrastructure template</span></div>
       <div class="template-grid" id="templates-docker">${docker.map(renderTpl).join('')}</div>
     </div>
+    <div id="template-section-customs" style="display:none">
+      <div class="field"><span>Custom folder preset (from ~/custom-docker-images/)</span></div>
+      <div class="template-grid" id="templates-customs">${customs.map(renderTpl).join('') || '<p class="muted">No custom folders found in ~/custom-docker-images/ yet.</p>'}</div>
+      <div class="field-hint">Creating from a folder preset copies it into a managed app (port/container/volume adapted). To run a folder in place instead, use the Customs tab on the Apps page.</div>
+    </div>
     <div id="create-extra-fields"></div>
     <div id="create-app-error" class="form-error" style="display:none"></div>
   `, `
@@ -1014,10 +1021,12 @@ function setCreateKind(kind) {
   $('create-kind-website').classList.toggle('active', kind === 'website');
   $('create-kind-game').classList.toggle('active', kind === 'game');
   $('create-kind-docker').classList.toggle('active', kind === 'docker');
+  $('create-kind-customs').classList.toggle('active', kind === 'customs');
   $('create-kind-import').classList.toggle('active', kind === 'import');
   $('template-section-website').style.display = kind === 'website' ? 'block' : 'none';
   $('template-section-game').style.display = kind === 'game' ? 'block' : 'none';
   $('template-section-docker').style.display = kind === 'docker' ? 'block' : 'none';
+  $('template-section-customs').style.display = kind === 'customs' ? 'block' : 'none';
   $('template-section-import').style.display = kind === 'import' ? 'block' : 'none';
   const pf = $('new-app-port-field'); if (pf) pf.style.display = kind === 'import' ? 'none' : '';
   const btn = $('create-app-btn'); if (btn) btn.textContent = kind === 'import' ? 'Import & create app' : 'Create app';
@@ -1069,6 +1078,10 @@ function renderCreateExtraFields() {
     html = `
       <label class="field"><span>Cloudflare Tunnel token</span><input type="password" id="new-app-tunnel-token" placeholder="Paste connector token from Zero Trust -> Networks -> Tunnels" autocomplete="off" />
       <div class="field-hint">Stored in this app's docker-compose.yml (edit it later via Manage). Routes/hostnames are configured in the Cloudflare dashboard.</div></label>`;
+  } else if (id === 'folder:minecraft-panel') {
+    html = `
+      <label class="field"><span>CurseForge API key (optional)</span><input type="password" id="new-app-cfkey" placeholder="Free key from console.curseforge.com" autocomplete="off" />
+      <div class="field-hint">Enables the CurseForge tab in the Minecraft Panel Mod Center. Stored in this app's docker-compose.yml.</div></label>`;
   } else if (id === 'rust') {
     html = `
       <label class="field"><span>RCON password (optional)</span><input type="text" id="new-app-rconpass" placeholder="Leave empty to auto-generate" />
@@ -1128,6 +1141,7 @@ async function submitCreateApp() {
   const dbpass = $('new-app-dbpass'); if (dbpass) body.db_pass = dbpass.value.trim();
   const rconpass = $('new-app-rconpass'); if (rconpass) body.rcon_pass = rconpass.value.trim();
   const tt = $('new-app-tunnel-token'); if (tt) body.tunnel_token = tt.value.trim();
+  const cfk = $('new-app-cfkey'); if (cfk) body.curseforge_key = cfk.value.trim();
   const share = $('new-app-share'); if (share) body.share_name = share.value.trim();
   const smbUser = $('new-app-smb-user'); if (smbUser) body.smb_user = smbUser.value.trim();
   const smbPass = $('new-app-smb-pass'); if (smbPass) body.smb_pass = smbPass.value.trim();
@@ -1283,6 +1297,8 @@ function customCard(c) {
     : '<span class="badge badge-gray">Stopped</span>';
   const ports = (c.containers || []).map(x => x.ports).filter(Boolean).join(', ');
   const firstPort = (ports.match(/:(\d+)\s*(?:->|$)/) || [])[1];
+  const desc = (c.containers && c.containers[0] && c.containers[0].status_text) || c.description || 'Custom Docker Compose project';
+  const statNames = (c.containers || []).map(x => x.name).filter(Boolean).join(',');
   return `
     <div class="app-card">
       <div class="app-card-top">
@@ -1290,15 +1306,17 @@ function customCard(c) {
           <div class="app-icon">${esc(icon)}</div>
           <div>
             <h4>${esc(c.name)}</h4>
+            <div class="app-meta">Custom compose · ${esc(c.slug)}</div>
             <div class="app-meta mono" style="font-size:11px">${esc(c.path)}</div>
           </div>
         </div>
         ${badge}
       </div>
-      <div class="app-card-desc">${esc(c.description || 'Custom Docker Compose project')}</div>
+      <div class="app-card-desc">${esc(desc)}</div>
       <div class="app-card-info">
         <span>Project: <span class="mono">${esc(c.project)}</span></span>
         ${ports ? `<span>Ports: <span class="mono">${esc(ports)}</span></span>` : ''}
+        ${statNames ? `<span class="mono" data-stats-for="${esc(statNames)}" style="font-size:11px">CPU — · MEM —</span>` : ''}
         ${!c.has_compose ? '<span class="badge badge-yellow">Dockerfile only — add docker-compose.yml to start</span>' : ''}
       </div>
       <div class="app-card-actions">
@@ -1309,7 +1327,7 @@ function customCard(c) {
         <button class="btn btn-small btn-ghost" onclick="showCustomLogs('${esc(c.slug)}')">Logs</button>
         ${c.has_compose ? `<button class="btn btn-small btn-secondary" onclick="openCustomCompose('${esc(c.slug)}')">Edit compose</button>` : ''}
         <button class="btn btn-small btn-ghost" onclick="openFilesAt(decodeURIComponent('${encArg(c.path)}'))">Files</button>
-        <button class="btn btn-small btn-ghost" onclick="removeCustom('${esc(c.slug)}')">Remove</button>
+        <button class="btn btn-small btn-danger" onclick="removeCustom('${esc(c.slug)}')">Remove</button>
       </div>
     </div>`;
 }

@@ -90,6 +90,7 @@ def _container_status(d: Path, slug: str):
             "name": (it.get("Name") or "").lstrip("/"),
             "state": (it.get("State") or it.get("Status") or "").lower(),
             "ports": it.get("Ports") or "",
+            "status_text": it.get("Status") or "",
         })
     if not containers:
         return "stopped", containers
