@@ -670,6 +670,7 @@ function containerCard(c) {
       </div>
       <div class="app-card-actions">
         <button class="btn btn-small btn-secondary" onclick="containerAction('${esc(c.name)}','start')">Start</button>
+        <button class="btn btn-small btn-ghost" onclick="containerAction('${esc(c.name)}','restart')">Restart</button>
         <button class="btn btn-small btn-ghost" onclick="containerAction('${esc(c.name)}','stop')">Stop</button>
         <button class="btn btn-small btn-ghost" onclick="openContainerManage('${esc(c.name)}')">Manage</button>
       </div>
@@ -702,6 +703,7 @@ function appCard(app) {
       </div>
       <div class="app-card-actions">
         <button class="btn btn-small btn-secondary" onclick="appAction('${esc(app.name)}','up')">Start</button>
+        <button class="btn btn-small btn-ghost" onclick="appAction('${esc(app.name)}','restart')">Restart</button>
         <button class="btn btn-small btn-ghost" onclick="appAction('${esc(app.name)}','down')">Stop</button>
         <button class="btn btn-small btn-ghost" onclick="openAppDetails('${esc(app.name)}')">Manage</button>
       </div>
@@ -790,7 +792,6 @@ async function openAppDetails(name) {
       <button class="btn btn-ghost" onclick="openFilesAt(decodeURIComponent('${encArg(app.dir)}'))">Open in Files</button>
       <button class="btn btn-ghost" onclick="saveAppAsTemplate('${esc(name)}')">Save as template</button>
       <button class="btn btn-ghost" onclick="showAppLogs('${esc(name)}')">Logs</button>
-      <button class="btn btn-ghost" onclick="appAction('${esc(name)}','restart'); hideModal(true)">Restart</button>
       <button class="btn btn-ghost" onclick="rebuildApp('${esc(name)}')" title="Rebuild the image and recreate the containers (picks up Dockerfile/code/compose changes) without saving the compose editor first">Rebuild &amp; restart</button>
       <button class="btn btn-secondary" onclick="saveCompose('${esc(name)}')">Save compose</button>
       <button class="btn btn-primary" onclick="saveAndRestartApp('${esc(name)}')">Save & restart</button>
@@ -1264,7 +1265,6 @@ function openContainerManage(name) {
     <button class="btn btn-danger" onclick="containerAction('${esc(name)}','remove')">Remove</button>
     <div style="flex:1"></div>
     <button class="btn btn-ghost" onclick="showContainerLogs('${esc(name)}')">Logs</button>
-    <button class="btn btn-ghost" onclick="containerAction('${esc(name)}','restart'); hideModal(true)">Restart</button>
     <button class="btn btn-ghost" onclick="containerAction('${esc(name)}','rebuild'); hideModal(true)" title="Pull the latest image and recreate the container with the same config">Rebuild &amp; restart</button>
     <button class="btn btn-ghost" onclick="saveContainerAsTemplate('${esc(name)}')">Template</button>
     <button class="btn btn-secondary" onclick="openEditContainer('${esc(name)}')">Edit</button>
