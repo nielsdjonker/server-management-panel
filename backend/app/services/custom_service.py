@@ -249,7 +249,8 @@ def custom_action(slug: str, action: str) -> Dict[str, Any]:
     args = {"up": ["up", "-d", "--build"], "down": ["down"], "restart": ["up", "-d", "--build"]}[action]
     r = _run_compose(d, slug, args, timeout=900)
     if r.returncode != 0:
-        raise RuntimeError(((r.stderr or "") + (r.stdout or "")).strip()[-600:] or "docker compose failed")
+        err = ((r.stderr or "").strip()[-500:] + "\n" + (r.stdout or "").strip()[-200:]).strip()
+        raise RuntimeError(err or "docker compose failed")
     return {"ok": True, "action": action, "slug": slug, "output": ((r.stdout or "") + (r.stderr or ""))[-800:]}
 
 
