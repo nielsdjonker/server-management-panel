@@ -364,11 +364,14 @@ are not proxied; open that server's own panel for those.
 
 ### Customs (your own compose projects)
 Folders in `~/custom-docker-images/<name>/` with a
-`docker-compose.yml` appear on the **Customs** page and run **in
-place** (`docker compose -p smp-custom-<name> up -d --build` in that
-folder) with Start/Stop/Restart/Logs — unlike Apps, nothing is copied
-into `data/apps/`, so edits and data stay in your folder. Folders with
-only a Dockerfile are listed but need a compose file to start here.
+`docker-compose.yml` appear under the **Customs tab on the Apps page**
+(and folders browsed to any location can be registered there) and run
+**in place** (`docker compose -p smp-custom-<name> up -d --build` in
+that folder) with Start/Stop/Restart (rebuild)/Logs and an
+**Edit compose** popup (save → rebuild & restart) — unlike Apps,
+nothing is copied into `data/apps/`, so edits and data stay in your
+folder. Folders with only a Dockerfile are listed but need a compose
+file to start here.
 
 ### VPN (WG-Easy)
 Optional WireGuard VPN, integrated into this panel: the **VPN page**

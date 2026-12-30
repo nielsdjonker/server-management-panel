@@ -133,6 +133,7 @@ def _entry_for(d: Path, slug: str, source: str) -> Dict[str, Any]:
         "slug": slug, "name": name, "description": desc,
         "path": str(d), "source": source,
         "has_compose": _compose_file(d).exists(),
+        "compose_file": _compose_file(d).name if _compose_file(d).exists() else None,
         "has_dockerfile": (d / "Dockerfile").exists(),
         "status": status, "containers": containers,
         "project": _project_name(slug),
@@ -244,7 +245,8 @@ def custom_action(slug: str, action: str) -> Dict[str, Any]:
             # is out of scope — tell the user to add a compose file.
             raise ValueError("This folder has a Dockerfile but no docker-compose.yml — add one to manage it here.")
         raise ValueError("No docker-compose.yml in this folder")
-    args = {"up": ["up", "-d", "--build"], "down": ["down"], "restart": ["restart"]}[action]
+    # restart also rebuilds/recreates so compose/Dockerfile edits take effect
+    args = {"up": ["up", "-d", "--build"], "down": ["down"], "restart": ["up", "-d", "--build"]}[action]
     r = _run_compose(d, slug, args, timeout=900)
     if r.returncode != 0:
         raise RuntimeError(((r.stderr or "") + (r.stdout or "")).strip()[-600:] or "docker compose failed")

@@ -11,12 +11,6 @@ const state = {
   appsFilter: 'all',
   containers: [],
   images: [],
-  customs: [
-    'Customs run in place via docker compose -p smp-custom-<name> — folders in ~/custom-docker-images/ are listed automatically, and Browse for folder… registers any other folder with a compose file (it stays where it is).',
-    'Start = compose up -d --build in that folder; Stop/Restart/Logs work like other containers.',
-    'Add a project by dropping a folder with docker-compose.yml into ~/custom-docker-images/ — it appears here after Refresh.',
-    'Folders with only a Dockerfile (no compose file) are listed but need a compose file to start here.',
-  ],
   vms: [],
   services: [],
   currentPath: null,
@@ -24,7 +18,7 @@ const state = {
 
 // ---------- Remember where the user was (survives refresh) ----------
 const UI_STATE_KEY = 'panel.ui.v1';
-const VALID_PAGES = ['dashboard','apps','customs','proxy','vpn','vms','files','schedules','firewall','servers','terminal','settings'];
+const VALID_PAGES = ['dashboard','apps','proxy','vpn','vms','files','schedules','firewall','servers','terminal','settings'];
 function loadUiState() {
   try { return JSON.parse(localStorage.getItem(UI_STATE_KEY) || '{}') || {}; } catch { return {}; }
 }
@@ -267,6 +261,7 @@ const PAGE_INFO = {
     'New app also imports a compose file (Type → compose.yml: paste, upload, or load from a server path).',
     'Game servers: connect to the server LAN IP plus the host port shown on the tile — not the internal container port.',
     'Container ports are opened in UFW automatically when apps/containers start.',
+    'Customs tab: your own compose projects from ~/custom-docker-images/ (or browsed folders) run in place — Start/Stop/Restart (rebuilds), Logs, Files, and Edit compose (edit + rebuild & restart in one popup).',
   ],
   vms: [
     'Network: NAT (private 192.168.122.x, unreachable inbound), Bridge (existing bridge like vmbr0 — VM gets a LAN IP), Macvtap direct LAN IP (free NICs only), Isolated (no LAN), or none.',
@@ -339,6 +334,7 @@ function showPageInfo() {
 }
 
 function navigate(page) {
+  if (page === 'customs') { page = 'apps'; _openCustomsTab = true; } // Customs is a tab on Apps (v1.3)
   if (page === 'services') page = 'settings'; // Services moved into Settings (v0.1.12)
   if (page === 'docker') page = 'apps'; // Docker merged into Apps (v0.1.15)
   if (!VALID_PAGES.includes(page)) page = 'dashboard';
@@ -356,8 +352,11 @@ function navigate(page) {
   if (page !== 'apps') stopAppsStatsPolling();
   // load page
   if (page === 'dashboard') loadDashboard();
-  if (page === 'apps') { loadApps(); loadDocker(); startAppsStatsPolling(); }
-  if (page === 'customs') loadCustoms();
+  if (page === 'apps') {
+    loadApps(); loadDocker(); startAppsStatsPolling();
+    setAppsMainTab(_openCustomsTab ? 'customs' : 'apps');
+    _openCustomsTab = false;
+  }
   if (page === 'vms') loadVMs();
   if (page === 'proxy') loadProxy();
   if (page === 'vpn') loadVPN();
@@ -1237,6 +1236,18 @@ async function removeCustom(slug) {
   } catch (e) { toast('Remove failed: ' + e.message, 'error'); }
 }
 
+let _openCustomsTab = false;
+function setAppsMainTab(tab) {
+  const isCustoms = tab === 'customs';
+  const a = $('apps-main-apps'), c = $('apps-main-customs');
+  if (a) a.style.display = isCustoms ? 'none' : '';
+  if (c) c.style.display = isCustoms ? '' : 'none';
+  const ta = $('apps-main-tab-apps'), tc = $('apps-main-tab-customs');
+  if (ta) ta.classList.toggle('active', !isCustoms);
+  if (tc) tc.classList.toggle('active', isCustoms);
+  if (isCustoms) loadCustoms();
+}
+
 async function loadCustoms() {
   const grid = $('customs-grid'), st = $('customs-status');
   if (!grid) return;
@@ -1285,6 +1296,7 @@ function customCard(c) {
         <button class="btn btn-small btn-ghost" onclick="customAction('${esc(c.slug)}','restart')">Restart</button>
         <button class="btn btn-small btn-ghost" onclick="customAction('${esc(c.slug)}','down')">Stop</button>
         <button class="btn btn-small btn-ghost" onclick="showCustomLogs('${esc(c.slug)}')">Logs</button>
+        ${c.has_compose ? `<button class="btn btn-small btn-secondary" onclick="openCustomCompose('${esc(c.slug)}')">Edit compose</button>` : ''}
         <button class="btn btn-small btn-ghost" onclick="openFilesAt(decodeURIComponent('${encArg(c.path)}'))">Files</button>
         <button class="btn btn-small btn-ghost" onclick="removeCustom('${esc(c.slug)}')">Remove</button>
       </div>
@@ -1298,6 +1310,39 @@ async function customAction(slug, action) {
     toast(`Custom project ${slug}: ${action} OK`, 'success');
     loadCustoms();
   } catch (e) { toast('Failed: ' + e.message, 'error'); }
+}
+
+let _customEdit = null;
+async function openCustomCompose(slug) {
+  try {
+    const d = await api('/api/customs');
+    const c = (d.customs || []).find(x => x.slug === slug);
+    if (!c || !c.compose_file) { toast('No compose file for this project', 'error'); return; }
+    const f = await api('/api/files/read?path=' + encodeURIComponent(c.path + '/' + c.compose_file));
+    _customEdit = { slug, path: c.path + '/' + c.compose_file, name: c.name };
+    showModal(`Edit compose: ${esc(c.name)}`, `
+      <div class="field">
+        <span>${esc(c.compose_file)} — ${esc(c.path)}</span>
+        <textarea id="custom-compose-editor" class="code-editor" style="min-height:340px">${esc(f.content || '')}</textarea>
+        <div class="field-hint">Changes are written to the project's own folder. Save &amp; restart rebuilds and recreates the containers.</div>
+      </div>
+    `, `
+      <button class="btn btn-ghost" onclick="hideModal(true)">Cancel</button>
+      <button class="btn btn-primary" onclick="saveCustomCompose()">Save &amp; restart</button>
+    `, true);
+  } catch (e) { toast('Could not open compose editor: ' + e.message, 'error'); }
+}
+
+async function saveCustomCompose() {
+  if (!_customEdit) return;
+  const content = $('custom-compose-editor').value;
+  try {
+    await api('/api/files/write', { method: 'POST', body: JSON.stringify({ path: _customEdit.path, content }) });
+    toast('Compose saved — rebuilding…', 'success');
+    await customAction(_customEdit.slug, 'up');
+    hideModal(true);
+    loadCustoms();
+  } catch (e) { toast('Save failed: ' + e.message, 'error'); }
 }
 
 async function showCustomLogs(slug) {
