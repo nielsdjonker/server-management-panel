@@ -799,6 +799,7 @@ async function openAppDetails(name) {
       <button class="btn btn-ghost" onclick="openFilesAt(decodeURIComponent('${encArg(app.dir)}'))">Open in Files</button>
       <button class="btn btn-ghost" onclick="saveAppAsTemplate('${esc(name)}')">Save as template</button>
       <button class="btn btn-ghost" onclick="showAppLogs('${esc(name)}')">Logs</button>
+      <button class="btn btn-ghost" onclick="rebuildApp('${esc(name)}')" title="Rebuild the image and recreate the containers (picks up Dockerfile/code/compose changes) without saving the compose editor first">Rebuild &amp; restart</button>
       <button class="btn btn-secondary" onclick="saveCompose('${esc(name)}')">Save compose</button>
       <button class="btn btn-primary" onclick="saveAndRestartApp('${esc(name)}')">Save & restart</button>
     `, true);
@@ -881,6 +882,15 @@ async function saveCompose(name) {
   } catch (e) {
     toast('Save failed: ' + e.message, 'error');
   }
+}
+
+async function rebuildApp(name) {
+  try {
+    toast('Rebuilding ' + name + ' (compose up --build)…');
+    await appAction(name, 'up');
+    toast('Rebuilt and restarted: ' + name, 'success');
+    hideModal(true);
+  } catch (e) { toast('Rebuild failed: ' + e.message, 'error'); }
 }
 
 async function saveAndRestartApp(name) {
