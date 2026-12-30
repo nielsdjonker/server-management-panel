@@ -236,7 +236,7 @@ def remove_custom(slug: str) -> Dict[str, Any]:
 
 
 def custom_action(slug: str, action: str) -> Dict[str, Any]:
-    if action not in ("up", "down", "restart"):
+    if action not in ("up", "down", "restart", "rebuild"):
         raise ValueError("Invalid action (up/down/restart)")
     d = _resolve(slug)
     if not _compose_file(d).exists():
@@ -245,8 +245,8 @@ def custom_action(slug: str, action: str) -> Dict[str, Any]:
             # is out of scope — tell the user to add a compose file.
             raise ValueError("This folder has a Dockerfile but no docker-compose.yml — add one to manage it here.")
         raise ValueError("No docker-compose.yml in this folder")
-    # restart also rebuilds/recreates so compose/Dockerfile edits take effect
-    args = {"up": ["up", "-d", "--build"], "down": ["down"], "restart": ["up", "-d", "--build"]}[action]
+    args = {"up": ["up", "-d", "--build"], "down": ["down"], "restart": ["restart"],
+            "rebuild": ["up", "-d", "--build"]}[action]
     r = _run_compose(d, slug, args, timeout=900)
     if r.returncode != 0:
         err = ((r.stderr or "").strip()[-500:] + "\n" + (r.stdout or "").strip()[-200:]).strip()

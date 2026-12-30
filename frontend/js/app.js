@@ -261,7 +261,7 @@ const PAGE_INFO = {
     'New app also imports a compose file (Type → compose.yml: paste, upload, or load from a server path).',
     'Game servers: connect to the server LAN IP plus the host port shown on the tile — not the internal container port.',
     'Container ports are opened in UFW automatically when apps/containers start.',
-    'Customs tab: your own compose projects from ~/custom-docker-images/ (or browsed folders) run in place — Start/Stop/Restart (rebuilds), Logs, Files, and Edit compose (edit + rebuild & restart in one popup).',
+    'Customs tab: your own compose projects from ~/custom-docker-images/ (or browsed folders) run in place — Start/Stop/Restart/Rebuild, Logs, Files, and Edit compose (edit + save, rebuild & restart).',
   ],
   vms: [
     'Network: NAT (private 192.168.122.x, unreachable inbound), Bridge (existing bridge like vmbr0 — VM gets a LAN IP), Macvtap direct LAN IP (free NICs only), Isolated (no LAN), or none.',
@@ -1304,6 +1304,7 @@ function customCard(c) {
       <div class="app-card-actions">
         <button class="btn btn-small btn-secondary" onclick="customAction('${esc(c.slug)}','up')">Start</button>
         <button class="btn btn-small btn-ghost" onclick="customAction('${esc(c.slug)}','restart')">Restart</button>
+        <button class="btn btn-small btn-secondary" onclick="customAction('${esc(c.slug)}','rebuild')" title="Rebuild the image and recreate containers (compose up -d --build)">Rebuild &amp; restart</button>
         <button class="btn btn-small btn-ghost" onclick="customAction('${esc(c.slug)}','down')">Stop</button>
         <button class="btn btn-small btn-ghost" onclick="showCustomLogs('${esc(c.slug)}')">Logs</button>
         ${c.has_compose ? `<button class="btn btn-small btn-secondary" onclick="openCustomCompose('${esc(c.slug)}')">Edit compose</button>` : ''}
@@ -1338,7 +1339,7 @@ async function openCustomCompose(slug) {
       </div>
     `, `
       <button class="btn btn-ghost" onclick="hideModal(true)">Cancel</button>
-      <button class="btn btn-primary" onclick="saveCustomCompose()">Save &amp; restart</button>
+      <button class="btn btn-primary" onclick="saveCustomCompose()">Save, rebuild &amp; restart</button>
     `, true);
   } catch (e) { toast('Could not open compose editor: ' + e.message, 'error'); }
 }
