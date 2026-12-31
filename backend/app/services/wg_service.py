@@ -96,10 +96,18 @@ def get_status() -> Dict[str, Any]:
         except Exception:
             authenticated = False
     setup_pending = _setup_pending(app) if running and not _creds() else False
+    ip = _lan_host()
+    port = app.get("port") or 51821
+    try:
+        from . import proxy_service
+        url = proxy_service.url_for_local_port(port, server_ip=ip) or f"http://{ip}:{port}/"
+    except Exception:
+        url = f"http://{ip}:{port}/" if ip else ""
     return {
         "installed": True,
         "setup_pending": setup_pending,
-        "lan_host": _lan_host(),
+        "lan_host": ip,
+        "url": url,
         "running": running,
         "app_name": app.get("name"),
         "display_name": app.get("display_name") or app.get("name"),

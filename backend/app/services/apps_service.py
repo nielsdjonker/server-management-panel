@@ -59,6 +59,57 @@ def _docker_compose(args, cwd, timeout=300, check=True):
     raise RuntimeError("docker compose is not installed")
 
 
+def _published_tcp_ports(containers) -> List[int]:
+    """Host TCP ports actually published by the app's running/stopped containers."""
+    names = [c for c in (containers or []) if c]
+    if not names:
+        return []
+    ports: List[int] = []
+    try:
+        r = subprocess.run(["docker", "inspect", *names], capture_output=True, text=True, timeout=20)
+        if r.returncode != 0 or not r.stdout.strip():
+            return []
+        for insp in json.loads(r.stdout):
+            net = insp.get("NetworkSettings") or {}
+            for cport, binds in (net.get("Ports") or {}).items():
+                if not str(cport).endswith("/tcp"):
+                    continue
+                for b in binds or []:
+                    hp = str((b or {}).get("HostPort") or "")
+                    if hp.isdigit() and int(hp) not in ports:
+                        ports.append(int(hp))
+    except Exception:
+        pass
+    return ports
+
+
+def _public_url(port, containers=None) -> Optional[str]:
+    """Open-site URL: the app's proxy host (Traefik domain) if one targets
+    this app's published port(s), else http://<server-ipv4>:<host-port>/."""
+    try:
+        meta_port = int(port)
+    except (TypeError, ValueError):
+        meta_port = 0
+    published = _published_tcp_ports(containers)
+    # Prefer the port the container actually publishes (compose edits can
+    # change it without updating app.json), then the recorded app port.
+    candidates = list(published)
+    if meta_port > 0 and meta_port not in candidates:
+        candidates.append(meta_port)
+    if not candidates:
+        return None
+    direct_port = meta_port if meta_port in published else (published[0] if published else meta_port)
+    from . import proxy_service, system_service
+    ip = system_service.primary_ipv4()
+    for p in candidates:
+        proxied = proxy_service.url_for_local_port(p, server_ip=ip)
+        if proxied:
+            return proxied
+    if not direct_port:
+        return None
+    return f"http://{ip}:{direct_port}/" if ip else None
+
+
 def list_apps():
     apps = []
     if not APPS_DIR.exists():
@@ -80,6 +131,7 @@ def list_apps():
         # without showing an app's containers twice)
         meta["status"] = _status(p)
         meta["containers"] = _container_names(p)
+        meta["url"] = _public_url(meta.get("port"), meta.get("containers"))
         apps.append(meta)
     return apps
 
@@ -160,6 +212,7 @@ def get_app(name: str):
     meta["dir"] = str(p)
     meta["status"] = _status(p)
     meta["containers"] = _container_names(p)
+    meta["url"] = _public_url(meta.get("port"), meta.get("containers"))
     compose = p / "docker-compose.yml"
     meta["compose"] = compose.read_text() if compose.exists() else ""
     # list files

@@ -71,6 +71,48 @@ def list_hosts() -> List[Dict[str, Any]]:
     return _load_hosts()
 
 
+def url_for_local_port(port, server_ip: Optional[str] = None) -> Optional[str]:
+    """Return the public URL of the first enabled proxy host that proxies
+    a local backend on `port` (target 127.0.0.1/localhost/0.0.0.0/<server-ip>:port).
+    Returns None when no proxy host covers that port."""
+    try:
+        p = int(port)
+    except (TypeError, ValueError):
+        return None
+    if p <= 0:
+        return None
+    if server_ip is None:
+        try:
+            from .system_service import primary_ipv4
+            server_ip = primary_ipv4()
+        except Exception:
+            server_ip = ""
+    local_hosts = {"127.0.0.1", "localhost", "0.0.0.0", "::1"}
+    if server_ip:
+        local_hosts.add(str(server_ip).lower())
+    fallback = None
+    for h in _load_hosts():
+        if not h.get("enabled", True):
+            continue
+        m = re.match(r"^(.+):(\d{1,5})$", str(h.get("target") or "").strip())
+        if not m:
+            continue
+        host = m.group(1).strip().lower()
+        if int(m.group(2)) != p or host not in local_hosts:
+            continue
+        domains = [str(d).strip().lower().rstrip(".") for d in (h.get("domains") or []) if str(d).strip()]
+        if not domains:
+            continue
+        domain = next((d for d in domains if not _is_ipv4(d)), domains[0])
+        scheme = "http" if (h.get("tls_mode") or "auto") == "off" else "https"
+        url = f"{scheme}://{domain}/"
+        if not _is_ipv4(domain):
+            return url  # prefer a real hostname over a bare IP domain
+        if fallback is None:
+            fallback = url
+    return fallback
+
+
 def _parse_domains(value) -> List[str]:
     if value is None:
         return []

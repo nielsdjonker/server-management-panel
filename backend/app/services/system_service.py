@@ -13,6 +13,29 @@ except Exception:
     psutil = None
 
 
+def primary_ipv4() -> str:
+    """Best-effort LAN IPv4 of this server (used for direct app URLs when
+    the app has no proxy host)."""
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("1.1.1.1", 80))
+            ip = s.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                return ip
+        finally:
+            s.close()
+    except Exception:
+        pass
+    try:
+        ip = socket.gethostbyname(socket.gethostname())
+        if ip and not ip.startswith("127."):
+            return ip
+    except Exception:
+        pass
+    return ""
+
+
 def _cpu_temp():
     if psutil:
         try:

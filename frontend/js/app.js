@@ -682,7 +682,7 @@ function appCard(app) {
   const icon = (app.name || 'A').slice(0,1).toUpperCase();
   const kindLabel = app.kind === 'game' ? 'Game server' : app.kind === 'docker' ? 'Docker container' : 'Website';
   const isWeb = app.kind === 'website';
-  const url = isWeb ? `http://${location.hostname}:${app.port}/` : null;
+  const url = isWeb ? (app.url || `http://${location.hostname}:${app.port}/`) : null;
   return `
     <div class="app-card">
       <div class="app-card-top">
@@ -1979,7 +1979,7 @@ async function loadVPN() {
     return;
   }
   _vpnPort = st.port || 51821;
-  const url = `http://${location.hostname}:${_vpnPort}/`;
+  const url = st.url || `http://${st.lan_host || location.hostname}:${_vpnPort}/`;
   const openBtn = $('vpn-open-btn');
   if (openBtn) {
     openBtn.href = url;
