@@ -115,8 +115,22 @@ def container_action(name: str, action: str):
     if action not in {"start", "stop", "restart", "remove", "pause", "unpause", "rebuild"}:
         raise ValueError("Invalid action")
     if action == "rebuild":
-        # Pull the latest image, then recreate with the existing config
-        # (compose-managed containers are rejected by recreate_container).
+        # Compose-managed containers (incl. in-place Customs projects and
+        # panel apps seen as plain containers): rebuild via their own
+        # compose project so code/compose edits are picked up.
+        comp = _compose_info(_first_inspect(name))
+        if comp:
+            args = ["compose", "-p", comp["project"]]
+            for cf in comp.get("config_files") or []:
+                args += ["-f", cf]
+            args += ["up", "-d", "--build"]
+            r = _docker(*args, timeout=900, check=False)
+            if r.returncode != 0:
+                err = ((r.stderr or "").strip()[-400:] + "\n" + (r.stdout or "").strip()[-300:]).strip()
+                raise RuntimeError(err or "docker compose rebuild failed")
+            return {"ok": True, "rebuild": "compose", "project": comp["project"]}
+        # Plain containers: pull the latest image, then recreate with the
+        # existing config.
         old = summarize_container(name)
         if old.get("image"):
             _docker("pull", old["image"], timeout=900)
