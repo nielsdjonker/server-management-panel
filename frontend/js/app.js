@@ -375,6 +375,8 @@ function showModal(title, bodyHtml, footerHtml, wide=false) {
 function hideModal(force) {
   // prevent closing required password modal by outside click
   if (!force && state.user && state.user.needs_password_change && $('modal-title').textContent === 'Change password') return;
+  const termFrame = document.querySelector('#modal-body iframe.container-terminal-frame');
+  if (termFrame) termFrame.src = 'about:blank';
   $('modal-overlay').style.display = 'none';
 }
 function closeModal(e) {
@@ -792,6 +794,7 @@ async function openAppDetails(name) {
       <button class="btn btn-ghost" onclick="openFilesAt(decodeURIComponent('${encArg(app.dir)}'))">Open in Files</button>
       <button class="btn btn-ghost" onclick="saveAppAsTemplate('${esc(name)}')">Save as template</button>
       <button class="btn btn-ghost" onclick="showAppLogs('${esc(name)}')">Logs</button>
+      <button class="btn btn-ghost" onclick="openAppTerminal('${esc(name)}')" title="Open a shell inside this app's container">Terminal</button>
       <button class="btn btn-ghost" onclick="rebuildApp('${esc(name)}')" title="Rebuild the image and recreate the containers (picks up Dockerfile/code/compose changes) without saving the compose editor first">Rebuild &amp; restart</button>
       <button class="btn btn-secondary" onclick="saveCompose('${esc(name)}')">Save compose</button>
       <button class="btn btn-primary" onclick="saveAndRestartApp('${esc(name)}')">Save & restart</button>
@@ -906,6 +909,7 @@ function showLogsModal(name, logs) {
     <div class="log-view" id="logs-view">${esc(logs || '(no logs)')}</div>
   `, `
     <button class="btn btn-ghost" onclick="hideModal()">Close</button>
+    <button class="btn btn-secondary" onclick="openAppTerminal('${esc(name)}')">Terminal</button>
     <button class="btn btn-secondary" onclick="showAppLogs('${esc(name)}')">Refresh</button>
   `, true);
 }
@@ -1265,6 +1269,7 @@ function openContainerManage(name) {
     <button class="btn btn-danger" onclick="containerAction('${esc(name)}','remove')">Remove</button>
     <div style="flex:1"></div>
     <button class="btn btn-ghost" onclick="showContainerLogs('${esc(name)}')">Logs</button>
+    <button class="btn btn-ghost" onclick="openContainerTerminal('${esc(name)}')" title="Open a shell inside this container">Terminal</button>
     <button class="btn btn-ghost" onclick="containerAction('${esc(name)}','rebuild'); hideModal(true)" title="Pull the latest image and recreate the container with the same config">Rebuild &amp; restart</button>
     <button class="btn btn-ghost" onclick="saveContainerAsTemplate('${esc(name)}')">Template</button>
     <button class="btn btn-secondary" onclick="openEditContainer('${esc(name)}')">Edit</button>
@@ -1285,9 +1290,39 @@ async function showContainerLogs(name) {
     const data = await api(`/api/docker/containers/${encodeURIComponent(name)}/logs?tail=300`);
     showModal(`Container logs: ${name}`, `<div class="log-view">${esc(data.logs || '(no logs)')}</div>`, `
       <button class="btn btn-ghost" onclick="hideModal()">Close</button>
+      <button class="btn btn-secondary" onclick="openContainerTerminal('${esc(name)}')">Terminal</button>
       <button class="btn btn-secondary" onclick="showContainerLogs('${esc(name)}')">Refresh</button>
     `, true);
   } catch (e) { toast('Failed to load logs: ' + e.message, 'error'); }
+}
+
+// ---------- Container terminal (interactive docker exec shell in a modal) ----------
+function openContainerTerminal(name) {
+  const token = encodeURIComponent(state.token || '');
+  const src = `/static/container-terminal.html?container=${encodeURIComponent(name)}&token=${token}`;
+  showModal(`Terminal: ${name}`, `
+    <iframe id="container-terminal-frame" class="container-terminal-frame" src="${src}" title="Terminal ${esc(name)}"></iframe>
+  `, `
+    <button class="btn btn-ghost" onclick="hideModal()">Close</button>
+  `, true);
+}
+
+async function openAppTerminal(name) {
+  try {
+    const app = await api(`/api/apps/${encodeURIComponent(name)}`);
+    const ctrs = app.containers || [];
+    if (!ctrs.length) {
+      toast('This app has no containers yet — start it first, then open a terminal', 'error');
+      return;
+    }
+    if (ctrs.length === 1) { openContainerTerminal(ctrs[0]); return; }
+    showModal(`Terminal: ${esc(app.display_name || app.name)}`, `
+      <div class="field-hint" style="margin-top:0">This app has multiple containers. Pick one to open a shell in:</div>
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        ${ctrs.map(c => `<button class="btn btn-secondary" style="justify-content:flex-start" onclick="openContainerTerminal('${esc(c)}')">${esc(c)}</button>`).join('')}
+      </div>
+    `, `<button class="btn btn-ghost" onclick="hideModal()">Close</button>`);
+  } catch (e) { toast('Could not open terminal: ' + e.message, 'error'); }
 }
 
 async function pullImage() {

@@ -1,4 +1,4 @@
-# Server Management Panel v1.3 (SMP)
+# Server Management Panel v1.4 (SMP)
 
 ![release](https://img.shields.io/github/v/release/nielsdjonker/server-management-panel) ![license](https://img.shields.io/github/license/nielsdjonker/server-management-panel)
 
@@ -144,7 +144,15 @@ One-click templates — each app gets its own folder under
   device, or load one from a path on the server — validated, optionally
   auto-started. Published host port is detected automatically.
 
-Manage: start/stop/restart, logs, edit compose (Save & restart), edit app
+Tiles show **Start · Restart · Stop · Manage**; **Rebuild & restart** lives
+inside **Manage** (next to **Logs** and **Terminal**). Website tiles also
+have an **Open site ↗** link: it opens the app's proxy host domain when an
+enabled proxy host targets the app's published port, otherwise
+`http://<server-IPv4>:<published-port>/` (never the hostname you happen to
+be viewing the panel on).
+
+Manage: start/stop/restart, logs, **container terminal** (interactive
+`docker exec` shell in a modal), edit compose (Save & restart), edit app
 files in-place or via **Open in Files**, delete (containers + app folder).
 The Manage popup also edits the tile's **display name**, **description**
 and **type** (Website/Game server/Docker container).
@@ -154,9 +162,18 @@ and **type** (Website/Game server/Docker container).
 > container port is not the one you type.
 
 ### Docker (now on the Apps page)
-Containers are shown as tiles (image, status, ports, short ID) with
-start/stop/restart/remove, logs, inspect — plus an **Edit**
-button per tile:
+Plain Docker containers — including anything you start yourself with
+`docker compose up -d` in your own folder — show up as tiles (image,
+status, ports, short ID) with **Start · Restart · Stop · Manage**. The
+Manage popup has **Logs**, **Terminal**, **Rebuild & restart**, **Template**,
+**Edit** and **Remove**. For Compose-managed containers, **Rebuild &
+restart** runs `docker compose -p <project> -f <files> up -d --build` via
+their own project, and **Edit** shows their compose file (Save compose /
+Save & restart). Plain `docker run` containers are rebuilt by pulling the
+latest image and recreating with the same config. Container terminal
+(xterm.js over WebSocket, `docker exec` under a PTY) is also available from
+the container Logs popup and from an app's Manage → **Terminal** (multi-
+container apps let you pick the container):
 - *Plain containers* (e.g. `docker run`): edit image/ports/env/volumes/cmd/
   restart policy and **recreate** (bind mounts & named volumes keep data;
   network/privileges/devices preserved; env values may contain commas)
@@ -369,8 +386,8 @@ popup** (same preset-card style as Website/Game/Docker). Creating
 from one copies the folder into `data/apps/<name>/` as a managed app
 (port/container-name/volume adapted) — manage it thereafter like any
 other app tile (Manage popup: edit compose/files/entrypoint, Logs,
-Restart, **Rebuild & restart**, delete). There is no separate Customs
-page anymore.
+Terminal, **Rebuild & restart**, delete). There is no separate Customs
+page or section anymore.
 
 ### VPN (WG-Easy)
 Optional WireGuard VPN, integrated into this panel: the **VPN page**
@@ -401,6 +418,13 @@ work correctly.
 Interactive web shell (PTY over WebSocket, xterm.js) as the panel user,
 plus “open in new tab”. With Root Access elevated (Dashboard), a
 separate **root terminal** opens a genuine root shell.
+
+**Container terminal:** in an app's Manage popup or a plain container's
+Manage popup, click **Terminal** (right next to **Logs**) to open an
+interactive shell inside that container (`docker exec`, bash when present
+else sh). It runs in a modal with its own Reconnect button; closing the
+modal ends the session. Stopped containers show “Container is not running” —
+start it first.
 
 ### Services (on the Settings page, bottom)
 View systemd services; start/stop/restart (via restricted sudo rules).

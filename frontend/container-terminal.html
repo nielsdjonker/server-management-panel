@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Container Terminal</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm/css/xterm.css" />
+  <style>
+    html, body { margin: 0; height: 100%; background: #0b0f14; color: #e6edf5; font-family: system-ui, -apple-system, sans-serif; overflow: hidden; }
+    #topbar { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:7px 10px; background:#121821; border-bottom:1px solid #233041; }
+    #title { font-size: 12px; font-weight: 600; }
+    #status { font-size: 11px; color: #93a4b8; margin-top: 1px; }
+    #terminal-wrap { height: calc(100% - 45px); padding: 6px; box-sizing: border-box; }
+    #terminal { height: 100%; width: 100%; border: 1px solid #233041; border-radius: 6px; overflow: hidden; background: #0b0f14; padding: 4px; box-sizing: border-box; }
+    .btn { background:#24344a; color:#e6edf5; border:1px solid #34495f; padding:5px 10px; border-radius:6px; font-size:12px; cursor:pointer; }
+    .btn:hover { background:#2b3f59; }
+    #terminal .xterm { height: 100%; }
+  </style>
+</head>
+<body>
+  <div id="topbar">
+    <div>
+      <div id="title">Container terminal</div>
+      <div id="status">Connecting...</div>
+    </div>
+    <div>
+      <button class="btn" id="btn-reconnect">Reconnect</button>
+    </div>
+  </div>
+  <div id="terminal-wrap"><div id="terminal"></div></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/xterm/lib/xterm.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit/lib/xterm-addon-fit.js"></script>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const token = params.get('token') || '';
+    const container = params.get('container') || '';
+    const shell = params.get('shell') || '';
+    const statusEl = document.getElementById('status');
+    document.getElementById('title').textContent = 'Container terminal: ' + (container || '?');
+    document.title = 'Terminal: ' + container;
+    let term = null;
+    let fitAddon = null;
+    let ws = null;
+
+    function setStatus(msg) { statusEl.textContent = msg; }
+
+    function connect() {
+      if (!token || !container) { setStatus('Missing container or auth token. Open this from the panel.'); return; }
+      if (ws) { try { ws.close(); } catch {} ws = null; }
+      if (term) { try { term.dispose(); } catch {} term = null; }
+      const host = document.getElementById('terminal');
+      host.innerHTML = '';
+
+      term = new Terminal({
+        cursorBlink: true,
+        fontSize: 13,
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+        theme: { background: '#0b0f14', foreground: '#e6edf5' },
+        convertEol: false,
+        scrollback: 3000,
+      });
+      fitAddon = new FitAddon.FitAddon();
+      term.loadAddon(fitAddon);
+      term.open(host);
+      fitAddon.fit();
+      term.focus();
+
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+      const url = `${proto}://${location.host}/api/terminal/container/ws?container=${encodeURIComponent(container)}&token=${encodeURIComponent(token)}&cols=${term.cols}&rows=${term.rows}` + (shell ? `&shell=${encodeURIComponent(shell)}` : '');
+      setStatus('Connecting to ' + container + '...');
+      ws = new WebSocket(url);
+
+      ws.addEventListener('open', () => {
+        setStatus('Connected — ' + container);
+        fitAddon.fit();
+        sendResize();
+      });
+      ws.addEventListener('message', (ev) => {
+        term.write(typeof ev.data === 'string' ? ev.data : '');
+      });
+      ws.addEventListener('close', (ev) => {
+        const reasons = {
+          4401: 'Unauthorized — reload the panel and try again',
+          4404: 'Container not found',
+          4409: 'Container is not running — start it first',
+        };
+        const msg = reasons[ev.code] || 'Disconnected';
+        setStatus(msg);
+        if (term && ev.code && ev.code !== 1000) {
+          term.writeln('\r\n\x1b[33m' + msg + '\x1b[0m');
+        }
+      });
+      ws.addEventListener('error', () => setStatus('Connection error'));
+
+      term.onData((data) => {
+        if (ws && ws.readyState === WebSocket.OPEN) ws.send(data);
+      });
+    }
+
+    function sendResize() {
+      if (!term || !ws || ws.readyState !== WebSocket.OPEN) return;
+      ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+    }
+
+    window.addEventListener('resize', () => {
+      if (!fitAddon || !term) return;
+      fitAddon.fit();
+      sendResize();
+    });
+    window.addEventListener('beforeunload', () => {
+      if (ws) { try { ws.close(); } catch {} }
+    });
+
+    document.getElementById('btn-reconnect').addEventListener('click', connect);
+    connect();
+  </script>
+</body>
+</html>
